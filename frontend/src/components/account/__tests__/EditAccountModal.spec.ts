@@ -752,76 +752,19 @@ describe('EditAccountModal', () => {
     })
   })
 
-  it('preserves adaptive Kimi Responses endpoint on submit', async () => {
+  it.each(['kimi', 'zhipu', 'deepseek', 'minimax'])('does not expose the %s relay editor', platform => {
     const account = buildAccount()
-    account.platform = 'kimi'
-    account.credentials = {
-      api_key: 'sk-kimi',
-      account_mode: 'payg',
-      api_protocol: 'adaptive',
-      base_url: 'https://api.moonshot.cn/v1',
-      api_base_urls: {
-        chat_completions: 'https://api.moonshot.cn/v1',
-        anthropic: 'https://api.moonshot.cn/anthropic',
-        responses: 'https://api.moonshot.cn/v1'
-      }
-    }
-    updateAccountMock.mockReset().mockResolvedValue(account)
-    checkMixedChannelRiskMock.mockReset().mockResolvedValue({ has_risk: false })
-
+    account.platform = platform
     const wrapper = mountModal(account)
-    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
-
-    expect(updateAccountMock).toHaveBeenCalledTimes(1)
-    expect(updateAccountMock.mock.calls[0]?.[1]?.credentials).toMatchObject({
-      account_mode: 'payg',
-      api_protocol: 'adaptive',
-      base_url: 'https://api.moonshot.cn/v1',
-      api_base_urls: {
-        chat_completions: 'https://api.moonshot.cn/v1',
-        anthropic: 'https://api.moonshot.cn/anthropic',
-        responses: 'https://api.moonshot.cn/v1'
-      }
-    })
-  })
-
-  it('preserves adaptive GLM endpoints on submit', async () => {
-    const account = buildAccount()
-    account.platform = 'zhipu'
-    account.credentials = {
-      api_key: 'sk-glm',
-      account_mode: 'coding',
-      api_protocol: 'adaptive',
-      base_url: 'https://open.bigmodel.cn/api/coding/paas/v4',
-      api_base_urls: {
-        chat_completions: 'https://open.bigmodel.cn/api/coding/paas/v4',
-        anthropic: 'https://open.bigmodel.cn/api/anthropic'
-      }
-    }
-    updateAccountMock.mockReset().mockResolvedValue(account)
-    checkMixedChannelRiskMock.mockReset().mockResolvedValue({ has_risk: false })
-
-    const wrapper = mountModal(account)
-    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
-
-    expect(updateAccountMock).toHaveBeenCalledTimes(1)
-    expect(updateAccountMock.mock.calls[0]?.[1]?.credentials).toMatchObject({
-      account_mode: 'coding',
-      api_protocol: 'adaptive',
-      base_url: 'https://open.bigmodel.cn/api/coding/paas/v4',
-      api_base_urls: {
-        chat_completions: 'https://open.bigmodel.cn/api/coding/paas/v4',
-        anthropic: 'https://open.bigmodel.cn/api/anthropic'
-      }
-    })
+    expect(wrapper.find('form#edit-account-form').exists()).toBe(false)
   })
 
   it.each([
     ['explicit Chat Completions', 'chat_completions'],
     ['legacy missing protocol', undefined]
-  ])('preserves a custom CN relay for %s accounts', async (_name, storedProtocol) => {
+  ])('preserves a custom Cline relay for %s accounts', async (_name, storedProtocol) => {
     const account = buildAccount()
-    account.platform = 'zhipu'
+    account.platform = 'cline'
     account.credentials = {
       api_key: 'sk-glm',
       account_mode: 'payg',
@@ -848,7 +791,7 @@ describe('EditAccountModal', () => {
 
   it('uses the legacy base_url when adaptive endpoints are missing', async () => {
     const account = buildAccount()
-    account.platform = 'zhipu'
+    account.platform = 'command_code'
     account.credentials = {
       api_key: 'sk-glm',
       account_mode: 'payg',
@@ -870,14 +813,14 @@ describe('EditAccountModal', () => {
       base_url: 'https://relay.example.com/v1',
       api_base_urls: {
         chat_completions: 'https://relay.example.com/v1',
-        anthropic: 'https://open.bigmodel.cn/api/anthropic'
+        anthropic: 'https://api.commandcode.ai/provider'
       }
     })
   })
 
   it('carries a fixed Chat relay into Adaptive when the user switches protocols', async () => {
     const account = buildAccount()
-    account.platform = 'zhipu'
+    account.platform = 'command_code'
     account.credentials = {
       api_key: 'sk-glm',
       account_mode: 'payg',
@@ -908,24 +851,24 @@ describe('EditAccountModal', () => {
   it.each([
     {
       name: 'Anthropic',
-      platform: 'zhipu',
+      platform: 'command_code',
       protocol: 'anthropic',
       baseUrl: 'https://relay.example.com/anthropic',
-      expectedBaseUrl: 'https://open.bigmodel.cn/api/paas/v4',
+      expectedBaseUrl: 'https://api.commandcode.ai/provider/v1',
       expectedProtocolUrls: {
-        chat_completions: 'https://open.bigmodel.cn/api/paas/v4',
+        chat_completions: 'https://api.commandcode.ai/provider/v1',
         anthropic: 'https://relay.example.com/anthropic'
       }
     },
     {
       name: 'Responses',
-      platform: 'deepseek',
+      platform: 'command_code',
       protocol: 'responses',
       baseUrl: 'https://relay.example.com/responses',
-      expectedBaseUrl: 'https://api.deepseek.com',
+      expectedBaseUrl: 'https://api.commandcode.ai/provider/v1',
       expectedProtocolUrls: {
-        chat_completions: 'https://api.deepseek.com',
-        anthropic: 'https://api.deepseek.com/anthropic',
+        chat_completions: 'https://api.commandcode.ai/provider/v1',
+        anthropic: 'https://api.commandcode.ai/provider',
         responses: 'https://relay.example.com/responses'
       }
     }
@@ -1646,7 +1589,7 @@ describe('EditAccountModal', () => {
 	  expect(updateAccountMock.mock.calls[0]?.[1]?.extra?.auto_pause_7d_disabled).toBeUndefined()
 	})
 
-  it('preserves Seedance when exactly two endpoint capabilities are selected', async () => {
+  it('drops retired capabilities while retaining chat without enabling embeddings', async () => {
     const account = buildAccount()
     account.credentials.openai_capabilities = ['chat_completions', 'seedance']
     updateAccountMock.mockReset()
@@ -1654,9 +1597,9 @@ describe('EditAccountModal', () => {
     checkMixedChannelRiskMock.mockResolvedValue({ has_risk: false })
     updateAccountMock.mockResolvedValue(account)
     const wrapper = mountModal(account)
-    expect(wrapper.get<HTMLInputElement>('[data-testid="openai-endpoint-capability-seedance"]').element.checked).toBe(true)
+    expect(wrapper.find('[data-testid="openai-endpoint-capability-seedance"]').exists()).toBe(false)
     await wrapper.get('form#edit-account-form').trigger('submit.prevent')
-    expect(updateAccountMock.mock.calls[0]?.[1]?.credentials?.openai_capabilities).toEqual(['chat_completions', 'seedance'])
+    expect(updateAccountMock.mock.calls[0]?.[1]?.credentials?.openai_capabilities).toEqual(['chat_completions'])
   })
 
   it('keeps at least one OpenAI APIKey endpoint capability selected', async () => {

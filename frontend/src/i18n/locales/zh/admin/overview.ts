@@ -1162,6 +1162,7 @@ export default {
         emptySelectionError: '模型白名单已开启，请至少选择或添加一个模型条目',
         errors: {
           empty: '请输入模型条目',
+          retired: '该模型已下线，请选择其他模型',
           duplicate: '该条目已存在'
         }
       },
@@ -1197,7 +1198,7 @@ export default {
         targetPlatform: '目标平台',
         candidatePlatforms: '候选平台',
         upstreamModel: '上游模型',
-        upstreamModelHint: '留空表示透传原始请求模型：前缀匹配下每个命中模型各自原样转发（如 deepseek-v4-flash、deepseek-v4-pro 分别转发）；填写则所有命中请求都固定转发该模型。',
+        upstreamModelHint: '留空表示透传原始请求模型：前缀匹配下每个命中模型各自原样转发（如 gpt-5.4、gpt-5.4-mini 分别转发）；填写则所有命中请求都固定转发该模型。',
         notes: '备注',
         enabled: '启用',
         preview: '预览',
@@ -1264,6 +1265,21 @@ export default {
         targetModel: '目标模型',
         targetModelPlaceholder: '例如: gpt-5.4',
         removeExactMapping: '删除精确映射'
+      },
+      codexTicket: {
+        title: '打票设置',
+        description: '管理各 OpenAI 分组的打票开关',
+        toggle: '启用打票',
+        toggleFor: '为「{name}」启用打票',
+        hint: '仅保存分组设置。当前版本不会采集或复用会话票据，也不会改变请求转发。',
+        label: '打票设置已开',
+        enabled: '已开启',
+        disabled: '已关闭',
+        inactive: '分组已停用',
+        empty: '暂无 OpenAI 分组',
+        noMatches: '没有符合条件的分组',
+        saved: '已保存「{name}」的打票设置',
+        unsupported: '服务器未返回打票设置，请确认后端版本。'
       },
       openaiLive: {
         title: 'OpenAI Live',

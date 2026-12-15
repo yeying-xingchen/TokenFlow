@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
-	"encoding/hex"
 	"errors"
 	"os"
 	"strconv"
@@ -233,7 +232,7 @@ type ConcurrencyService struct {
 
 	accountLoadCacheTTL atomic.Int64
 	accountLoadCacheMu  sync.RWMutex
-	accountLoadCache    map[string]cachedAccountLoadBatch
+	accountLoadCache    map[[sha256.Size]byte]cachedAccountLoadBatch
 	accountLoadGroup    singleflight.Group
 }
 
@@ -246,7 +245,7 @@ type cachedAccountLoadBatch struct {
 func NewConcurrencyService(cache ConcurrencyCache) *ConcurrencyService {
 	svc := &ConcurrencyService{
 		cache:            cache,
-		accountLoadCache: make(map[string]cachedAccountLoadBatch),
+		accountLoadCache: make(map[[sha256.Size]byte]cachedAccountLoadBatch),
 	}
 	svc.SetAccountLoadBatchCacheTTL(defaultAccountLoadBatchCacheTTL)
 	return svc
@@ -301,7 +300,7 @@ func (s *ConcurrencyService) SetAccountLoadBatchCacheTTL(ttl time.Duration) {
 	s.accountLoadCacheTTL.Store(int64(ttl))
 	if ttl <= 0 {
 		s.accountLoadCacheMu.Lock()
-		s.accountLoadCache = make(map[string]cachedAccountLoadBatch)
+		s.accountLoadCache = make(map[[sha256.Size]byte]cachedAccountLoadBatch)
 		s.accountLoadCacheMu.Unlock()
 	}
 }
@@ -596,7 +595,7 @@ func (s *ConcurrencyService) getAccountsLoadBatch(ctx context.Context, accounts 
 		return cached, nil
 	}
 
-	value, err, _ := s.accountLoadGroup.Do(key, func() (any, error) {
+	value, err, _ := s.accountLoadGroup.Do(string(key[:]), func() (any, error) {
 		now := time.Now()
 		if cached, ok := s.getCachedAccountLoadBatch(key, now); ok {
 			return cached, nil
@@ -632,7 +631,7 @@ func (s *ConcurrencyService) fetchAccountsLoadBatch(ctx context.Context, account
 	return s.cache.GetAccountsLoadBatch(redisCtx, accounts)
 }
 
-func (s *ConcurrencyService) getCachedAccountLoadBatch(key string, now time.Time) (map[int64]*AccountLoadInfo, bool) {
+func (s *ConcurrencyService) getCachedAccountLoadBatch(key [sha256.Size]byte, now time.Time) (map[int64]*AccountLoadInfo, bool) {
 	s.accountLoadCacheMu.RLock()
 	cached, ok := s.accountLoadCache[key]
 	s.accountLoadCacheMu.RUnlock()
@@ -650,10 +649,10 @@ func (s *ConcurrencyService) getCachedAccountLoadBatch(key string, now time.Time
 	return cached.loadMap, true
 }
 
-func (s *ConcurrencyService) storeCachedAccountLoadBatch(key string, loadMap map[int64]*AccountLoadInfo, expiresAt time.Time) {
+func (s *ConcurrencyService) storeCachedAccountLoadBatch(key [sha256.Size]byte, loadMap map[int64]*AccountLoadInfo, expiresAt time.Time) {
 	s.accountLoadCacheMu.Lock()
 	if s.accountLoadCache == nil {
-		s.accountLoadCache = make(map[string]cachedAccountLoadBatch)
+		s.accountLoadCache = make(map[[sha256.Size]byte]cachedAccountLoadBatch)
 	}
 	if len(s.accountLoadCache) >= maxAccountLoadBatchCacheEntries {
 		now := time.Now()
@@ -676,16 +675,23 @@ func (s *ConcurrencyService) storeCachedAccountLoadBatch(key string, loadMap map
 	s.accountLoadCacheMu.Unlock()
 }
 
-func accountLoadBatchCacheKey(accounts []AccountWithConcurrency) string {
+// 每个账号占固定 16 字节，顺序、ID 和并发上限都参与摘要。分块写入，
+// 缓存命中时直接用摘要查表，只有未命中进入 singleflight 才需要 string。
+func accountLoadBatchCacheKey(accounts []AccountWithConcurrency) [sha256.Size]byte {
 	hash := sha256.New()
-	var buf [16]byte
-	for _, account := range accounts {
-		binary.LittleEndian.PutUint64(buf[:8], uint64(account.ID))
-		binary.LittleEndian.PutUint64(buf[8:], uint64(int64(account.MaxConcurrency)))
-		_, _ = hash.Write(buf[:])
+	var buf [512]byte
+	for len(accounts) > 0 {
+		n := min(len(accounts), len(buf)/16)
+		for i, account := range accounts[:n] {
+			binary.LittleEndian.PutUint64(buf[i*16:], uint64(account.ID))
+			binary.LittleEndian.PutUint64(buf[i*16+8:], uint64(account.MaxConcurrency))
+		}
+		_, _ = hash.Write(buf[:n*16])
+		accounts = accounts[n:]
 	}
-	sum := hash.Sum(nil)
-	return strconv.Itoa(len(accounts)) + ":" + hex.EncodeToString(sum)
+	var key [sha256.Size]byte
+	hash.Sum(key[:0])
+	return key
 }
 
 func cloneAccountLoadMap(loadMap map[int64]*AccountLoadInfo) map[int64]*AccountLoadInfo {

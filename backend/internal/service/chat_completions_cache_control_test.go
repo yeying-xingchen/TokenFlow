@@ -68,7 +68,7 @@ func TestForwardAsChatCompletions_TopLevelAutoCache(t *testing.T) {
 	})
 
 	t.Run("api key non-claude model skips top-level cache_control", func(t *testing.T) {
-		body := []byte(`{"model":"deepseek-v4","messages":[{"role":"user","content":"hi"}],"stream":true}`)
+		body := []byte(`{"model":"mistral-large-latest","messages":[{"role":"user","content":"hi"}],"stream":true}`)
 		upstream := chatMetaStreamUpstream()
 		svc := &GatewayService{cfg: rawChatCompletionsTestConfig(), httpUpstream: upstream}
 		account := &Account{
@@ -156,7 +156,7 @@ func TestApplyChatCompletionsAnthropicAutoCache_AccountAndModelGuard(t *testing.
 			applyChatCompletionsAnthropicAutoCache(apiKeyAcc, model, chatBody, req)
 			require.Equal(t, &apicompat.AnthropicCacheControl{Type: "ephemeral"}, req.CacheControl, model)
 		}
-		for _, model := range []string{"deepseek-v4", "glm-4.7", "kimi-k3", "gpt-5.5"} {
+		for _, model := range []string{"mistral-large-latest", "gpt-oss:120b-cloud", "gemini-2.5-pro", "gpt-5.5"} {
 			req := &apicompat.AnthropicRequest{Model: model}
 			applyChatCompletionsAnthropicAutoCache(apiKeyAcc, model, chatBody, req)
 			require.Nil(t, req.CacheControl, model)
@@ -190,7 +190,7 @@ func TestForwardChatCompletionsViaNativeAnthropic_TopLevelAutoCache(t *testing.T
 	})
 
 	t.Run("non-claude model skips top-level cache_control", func(t *testing.T) {
-		body := []byte(`{"model":"glm-4.7","messages":[{"role":"user","content":"hi"}],"stream":true}`)
+		body := []byte(`{"model":"gpt-oss:120b-cloud","messages":[{"role":"user","content":"hi"}],"stream":true}`)
 		upstream := chatMetaStreamUpstream()
 		svc := &OpenAIGatewayService{cfg: rawChatCompletionsTestConfig(), httpUpstream: upstream}
 

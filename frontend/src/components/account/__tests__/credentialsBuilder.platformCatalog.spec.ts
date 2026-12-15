@@ -45,8 +45,6 @@ const legacyGoRules = [
   { pattern: 'grok-*', protocol: 'responses' },
   { pattern: 'gpt-*', protocol: 'responses' },
   { pattern: 'muse-spark-*', protocol: 'responses' },
-  { pattern: 'minimax-*', protocol: 'anthropic' },
-  { pattern: 'qwen*', protocol: 'anthropic' }
 ]
 
 const legacyZenRules = [
@@ -54,21 +52,19 @@ const legacyZenRules = [
   { pattern: 'gpt-*', protocol: 'responses' },
   { pattern: 'muse-spark-*', protocol: 'responses' },
   { pattern: 'claude-*', protocol: 'anthropic' },
-  { pattern: 'qwen3.8-max', protocol: 'chat_completions' },
-  { pattern: 'qwen*', protocol: 'anthropic' }
 ]
 
 function legacyIsMultiProtocol(platform: string): boolean {
-  return ['kimi', 'zhipu', 'deepseek', 'minimax', 'opencode_go', 'command_code', 'cline', 'ollama_cloud'].includes(platform)
+  return ['opencode_go', 'command_code', 'cline', 'ollama_cloud'].includes(platform)
 }
 
 function legacySupportsResponses(platform: string): boolean {
-  return ['deepseek', 'kimi', 'minimax', 'opencode_go', 'command_code', 'ollama_cloud'].includes(platform)
+  return ['opencode_go', 'command_code', 'ollama_cloud'].includes(platform)
 }
 
 function legacyHeaderOverride(platform: string, type: string): boolean {
   // ollama_cloud：后端 IsHeaderOverrideCapable 一直放行 apikey，旧前端漏列，改由清单驱动后对齐。
-  if (['anthropic', 'openai', 'kimi', 'zhipu', 'deepseek', 'minimax', 'opencode_go', 'command_code', 'cline', 'ollama_cloud'].includes(platform)) {
+  if (['anthropic', 'openai', 'opencode_go', 'command_code', 'cline', 'ollama_cloud'].includes(platform)) {
     return type === 'apikey'
   }
   if (platform === 'grok') return type === 'apikey' || type === 'oauth'
@@ -78,14 +74,6 @@ function legacyHeaderOverride(platform: string, type: string): boolean {
 function legacyDefaultCNBaseUrl(platform: string, mode: string, protocol: CnApiProtocol = 'chat_completions'): string {
   if (protocol === 'anthropic') {
     switch (platform) {
-      case 'kimi':
-        return mode === 'coding' ? 'https://api.kimi.com/coding' : 'https://api.moonshot.cn/anthropic'
-      case 'zhipu':
-        return 'https://open.bigmodel.cn/api/anthropic'
-      case 'deepseek':
-        return 'https://api.deepseek.com/anthropic'
-      case 'minimax':
-        return 'https://api.minimaxi.com/anthropic'
       case 'opencode_go':
         return mode === 'zen' ? legacyOpenCode.zenAnthropic : legacyOpenCode.goAnthropic
       case 'ollama_cloud':
@@ -95,14 +83,6 @@ function legacyDefaultCNBaseUrl(platform: string, mode: string, protocol: CnApiP
     }
   }
   switch (platform) {
-    case 'kimi':
-      return mode === 'coding' ? 'https://api.kimi.com/coding/v1' : 'https://api.moonshot.cn/v1'
-    case 'zhipu':
-      return mode === 'coding' ? 'https://open.bigmodel.cn/api/coding/paas/v4' : 'https://open.bigmodel.cn/api/paas/v4'
-    case 'deepseek':
-      return 'https://api.deepseek.com'
-    case 'minimax':
-      return 'https://api.minimaxi.com/v1'
     case 'opencode_go':
       return mode === 'zen' ? legacyOpenCode.zenBase : legacyOpenCode.goBase
     case 'ollama_cloud':
@@ -122,10 +102,6 @@ function legacyAdaptiveBaseUrls(platform: string, mode: string) {
 
 // 各平台在旧实现中可取到的接入模式（旧实现对未知模式回落默认模式）。
 const legacyModes: Record<string, string[]> = {
-  kimi: ['payg', 'coding'],
-  zhipu: ['payg', 'coding'],
-  deepseek: ['payg'],
-  minimax: ['payg', 'coding'],
   opencode_go: ['go', 'zen'],
   ollama_cloud: ['ollama_legacy', 'ollama_credits']
 }
@@ -189,10 +165,8 @@ describe('credentialsBuilder derives multi-protocol data from the platform catal
     expect(providerRoutesByModel('opencode_go')).toBe(true)
     expect(providerRoutesByModel('kimi')).toBe(false)
     expect(providerAccountModes('opencode_go')).toEqual(['go', 'zen'])
-    expect(providerAccountModes('deepseek')).toEqual(['payg'])
-    expect(providerNativeProtocols('zhipu', 'coding')).toEqual(['chat_completions', 'anthropic'])
-    expect(resolveProviderAccountMode('kimi', 'coding')).toBe('coding')
-    expect(resolveProviderAccountMode('deepseek', 'coding')).toBe('payg')
+    expect(providerAccountModes('deepseek')).toEqual([])
+    expect(providerNativeProtocols('zhipu', 'coding')).toEqual([])
     expect(resolveProviderAccountMode('opencode_go', undefined)).toBe('go')
   })
 })

@@ -103,7 +103,7 @@ func ollamaCloudUsageSnapshotExtra(status string, fetchedAt time.Time, data *Oll
 }
 
 func TestQuotaFetcher_OllamaCloudOkSnapshotMapsTiersAndBalance(t *testing.T) {
-	fetcher, usage, cnQuota, cnBalance, accounts := newQuotaFetcherTestSetup(t)
+	fetcher, usage, cnQuota, accounts := newQuotaFetcherTestSetup(t)
 	fetchedAt := time.Now().Add(-2 * time.Hour).UTC().Truncate(time.Second)
 	accounts.accounts[31] = ollamaCloudQuotaTestAccount(31, ollamaCloudUsageSnapshotExtra(
 		OllamaCloudUsageStatusOK, fetchedAt,
@@ -138,13 +138,12 @@ func TestQuotaFetcher_OllamaCloudOkSnapshotMapsTiersAndBalance(t *testing.T) {
 
 	require.Equal(t, 0, usage.getCalls(), "ollama 走快照读取，不得打海外 usage 服务")
 	require.Equal(t, 0, cnQuota.calls)
-	require.Equal(t, 0, cnBalance.calls)
 	require.Equal(t, MonitorStatusOperational, deriveQuotaCheckResult(snapshot, "quota", time.Now()).Status)
 }
 
 // credits 类账号：只有余额没有窗口 → only-balance 降级（余额文本可解析时透出）。
 func TestQuotaFetcher_OllamaCloudBalanceOnlySnapshot(t *testing.T) {
-	fetcher, _, _, _, accounts := newQuotaFetcherTestSetup(t)
+	fetcher, _, _, accounts := newQuotaFetcherTestSetup(t)
 	accounts.accounts[32] = ollamaCloudQuotaTestAccount(32, ollamaCloudUsageSnapshotExtra(
 		OllamaCloudUsageStatusOK, time.Now(),
 		&OllamaCloudUsageData{Balance: "USD$12"},
@@ -184,7 +183,7 @@ func TestQuotaFetcher_OllamaCloudFailedSnapshotsYieldErrors(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			fetcher, _, _, _, accounts := newQuotaFetcherTestSetup(t)
+			fetcher, _, _, accounts := newQuotaFetcherTestSetup(t)
 			fetchedAt := time.Now().Add(-3 * time.Hour).UTC()
 			accounts.accounts[33] = ollamaCloudQuotaTestAccount(33, ollamaCloudUsageSnapshotExtra(
 				tc.status, fetchedAt, nil, tc.wantSub,
@@ -204,7 +203,7 @@ func TestQuotaFetcher_OllamaCloudFailedSnapshotsYieldErrors(t *testing.T) {
 
 // eligible=false（host 门禁：反代域名）→ 带原因码的可解释错误，不是笼统报错。
 func TestQuotaFetcher_OllamaCloudIneligibleBaseURLYieldsExplainableError(t *testing.T) {
-	fetcher, usage, _, _, accounts := newQuotaFetcherTestSetup(t)
+	fetcher, usage, _, accounts := newQuotaFetcherTestSetup(t)
 	account := ollamaCloudQuotaTestAccount(34, nil)
 	account.Credentials["base_url"] = "https://proxy.example.com/v1"
 	accounts.accounts[34] = account
@@ -218,7 +217,7 @@ func TestQuotaFetcher_OllamaCloudIneligibleBaseURLYieldsExplainableError(t *test
 
 // 尚无快照（未配置会话或还没有请求活动）→ 可解释错误。
 func TestQuotaFetcher_OllamaCloudNoSnapshotYieldsExplainableError(t *testing.T) {
-	fetcher, _, _, _, accounts := newQuotaFetcherTestSetup(t)
+	fetcher, _, _, accounts := newQuotaFetcherTestSetup(t)
 	accounts.accounts[35] = ollamaCloudQuotaTestAccount(35, nil)
 
 	snapshot := fetcher.Fetch(context.Background(), 35)
@@ -227,10 +226,8 @@ func TestQuotaFetcher_OllamaCloudNoSnapshotYieldsExplainableError(t *testing.T) 
 	require.Contains(t, snapshot.Error, "no ollama cloud usage snapshot yet")
 }
 
-// 回归：opencode_go 仍走 CN quota 路由，kimi coding 仍走 CN quota（kimi 已有
-// 独立用例，这里钉 opencode_go 与 ollama 互不串线）。
 func TestQuotaFetcher_OpenCodeGoStillRoutesToCNQuota(t *testing.T) {
-	fetcher, usage, cnQuota, _, accounts := newQuotaFetcherTestSetup(t)
+	fetcher, usage, cnQuota, accounts := newQuotaFetcherTestSetup(t)
 	accounts.accounts[36] = &Account{ID: 36, Platform: domain.PlatformOpenCodeGo, Type: AccountTypeAPIKey}
 	cnQuota.result = &CNProviderQuotaProbeResult{Success: true}
 
@@ -264,7 +261,7 @@ func TestParseOllamaCloudBalanceUSD_RejectsNonFiniteValues(t *testing.T) {
 }
 
 func TestQuotaFetcher_OllamaCloudCreditsModeSuppressesWindowTiers(t *testing.T) {
-	fetcher, _, _, _, accounts := newQuotaFetcherTestSetup(t)
+	fetcher, _, _, accounts := newQuotaFetcherTestSetup(t)
 	account := ollamaCloudQuotaTestAccount(37, ollamaCloudUsageSnapshotExtra(
 		OllamaCloudUsageStatusOK, time.Now().UTC(),
 		&OllamaCloudUsageData{

@@ -1,3 +1,4 @@
+import { isAvailableModel, isRetiredPlatform } from '@/constants/retiredModels'
 import { getProviderProfile } from '@/constants/platformCatalog'
 
 // =====================
@@ -137,40 +138,6 @@ const antigravityModels = [
   'tab_flash_lite_preview'
 ]
 
-// 智谱 GLM
-const zhipuModels = [
-  'glm-4', 'glm-4v', 'glm-4-plus', 'glm-4-0520',
-  'glm-4-air', 'glm-4-airx', 'glm-4-long', 'glm-4-flash',
-  'glm-4v-plus', 'glm-4.5', 'glm-4.5-x', 'glm-4.5-air', 'glm-4.5-flash',
-  'glm-4.6', 'glm-4.7', 'glm-4.7-flash', 'glm-4.7-flashx',
-  'glm-5', 'glm-5-turbo', 'glm-5.1', 'glm-5.2',
-  'glm-5.3', 'glm-5.3-flash',
-  'glm-3-turbo', 'glm-4-alltools',
-  'chatglm_turbo', 'chatglm_pro', 'chatglm_std', 'chatglm_lite',
-  'cogview-3', 'cogvideo'
-]
-
-// 阿里 通义千问
-const qwenModels = [
-  'qwen-turbo', 'qwen-plus', 'qwen-max', 'qwen-max-longcontext', 'qwen-long',
-  'qwen2-72b-instruct', 'qwen2-57b-a14b-instruct', 'qwen2-7b-instruct',
-  'qwen2.5-72b-instruct', 'qwen2.5-32b-instruct', 'qwen2.5-14b-instruct',
-  'qwen2.5-7b-instruct', 'qwen2.5-3b-instruct', 'qwen2.5-1.5b-instruct',
-  'qwen2.5-coder-32b-instruct', 'qwen2.5-coder-14b-instruct', 'qwen2.5-coder-7b-instruct',
-  'qwen3-235b-a22b',
-  'qwq-32b', 'qwq-32b-preview'
-]
-
-// DeepSeek
-const deepseekModels = [
-  'deepseek-v4-pro', 'deepseek-v4-flash', 'deepseek-v4-flash-vision-exp', 'deepseek-flash',
-  'deepseek-coder',
-  'deepseek-v3', 'deepseek-v3-0324',
-  'deepseek-r1', 'deepseek-r1-0528',
-  'deepseek-r1-distill-qwen-32b', 'deepseek-r1-distill-qwen-14b', 'deepseek-r1-distill-qwen-7b',
-  'deepseek-r1-distill-llama-70b', 'deepseek-r1-distill-llama-8b'
-]
-
 // Mistral
 const mistralModels = [
   'mistral-small-latest', 'mistral-medium-latest', 'mistral-large-latest',
@@ -227,70 +194,6 @@ const cohereModels = [
   'command', 'command-light'
 ]
 
-// Yi (01.AI)
-const yiModels = [
-  'yi-large', 'yi-large-turbo', 'yi-large-rag',
-  'yi-medium', 'yi-medium-200k',
-  'yi-spark', 'yi-vision',
-  'yi-1.5-34b-chat', 'yi-1.5-9b-chat', 'yi-1.5-6b-chat'
-]
-
-// Moonshot/Kimi
-const moonshotModels = [
-  'k3.1-pro', 'k3.1-pro-highspeed',
-  'moonshot-v1-8k', 'moonshot-v1-32k', 'moonshot-v1-128k',
-  'kimi-latest',
-  'kimi-for-coding',
-  'kimi-k2'
-]
-
-// 字节跳动 豆包
-const doubaoModels = [
-  'doubao-pro-256k', 'doubao-pro-128k', 'doubao-pro-32k', 'doubao-pro-4k',
-  'doubao-lite-128k', 'doubao-lite-32k', 'doubao-lite-4k',
-  'doubao-vision-pro-32k', 'doubao-vision-lite-32k',
-  'doubao-1.5-pro-256k', 'doubao-1.5-pro-32k', 'doubao-1.5-lite-32k',
-  'doubao-1.5-pro-vision-32k', 'doubao-1.5-thinking-pro'
-]
-
-// MiniMax
-const minimaxModels = [
-  'MiniMax-M3',
-  'MiniMax-M2.7',
-  'MiniMax-M2.7-highspeed',
-  'MiniMax-M2.5',
-  'MiniMax-M2.5-highspeed',
-  'MiniMax-M2.1',
-  'MiniMax-M2.1-highspeed',
-  'MiniMax-M2',
-  'abab6.5-chat', 'abab6.5s-chat', 'abab6.5s-chat-pro',
-  'abab6-chat',
-  'abab5.5-chat', 'abab5.5s-chat'
-]
-
-// 百度 文心
-const baiduModels = [
-  'ernie-4.0-8k-latest', 'ernie-4.0-8k', 'ernie-4.0-turbo-8k',
-  'ernie-3.5-8k', 'ernie-3.5-128k',
-  'ernie-speed-8k', 'ernie-speed-128k', 'ernie-speed-pro-128k',
-  'ernie-lite-8k', 'ernie-lite-pro-128k',
-  'ernie-tiny-8k'
-]
-
-// 讯飞 星火
-const sparkModels = [
-  'spark-desk', 'spark-desk-v1.1', 'spark-desk-v2.1',
-  'spark-desk-v3.1', 'spark-desk-v3.5', 'spark-desk-v4.0',
-  'spark-lite', 'spark-pro', 'spark-max', 'spark-ultra'
-]
-
-// 腾讯 混元
-const hunyuanModels = [
-  'hunyuan-lite', 'hunyuan-standard', 'hunyuan-standard-256k',
-  'hunyuan-pro', 'hunyuan-turbo', 'hunyuan-large',
-  'hunyuan-vision', 'hunyuan-code'
-]
-
 // Perplexity
 const perplexityModels = [
   'sonar', 'sonar-pro', 'sonar-reasoning',
@@ -304,20 +207,10 @@ const allModelsList: string[] = Array.from(new Set([
   ...claudeModels,
   ...geminiModels,
   ...antigravityModels,
-  ...zhipuModels,
-  ...qwenModels,
-  ...deepseekModels,
   ...mistralModels,
   ...metaModels,
   ...xaiModels,
   ...cohereModels,
-  ...yiModels,
-  ...moonshotModels,
-  ...doubaoModels,
-  ...minimaxModels,
-  ...baiduModels,
-  ...sparkModels,
-  ...hunyuanModels,
   ...perplexityModels
 ]))
 
@@ -493,7 +386,7 @@ export async function fetchAntigravityDefaultMappings(): Promise<{ from: string;
   }
   try {
     const mapping = await getAntigravityDefaultModelMapping()
-    _antigravityDefaultMappingsCache = Object.entries(mapping).map(([from, to]) => ({ from, to }))
+    _antigravityDefaultMappingsCache = Object.entries(mapping).filter(([from, to]) => isAvailableModel(from) && isAvailableModel(to)).map(([from, to]) => ({ from, to }))
   } catch (e) {
     console.warn('[fetchAntigravityDefaultMappings] API failed, using empty fallback', e)
     return []
@@ -521,34 +414,22 @@ export const commonErrorCodes = [
 
 // 按平台获取模型
 export function getModelsByPlatform(platform: string): string[] {
+  if (isRetiredPlatform(platform)) return []
   switch (platform) {
     case 'openai': return openaiModels
     case 'anthropic':
     case 'claude': return claudeModels
     case 'gemini': return geminiModels
     case 'antigravity': return antigravityModels
-    case 'zhipu': return zhipuModels
-    case 'qwen': return qwenModels
-    case 'deepseek': return deepseekModels
     case 'mistral': return mistralModels
     case 'meta': return metaModels
     case 'xai':
     case 'grok': return xaiModels
     case 'cohere': return cohereModels
-    case 'yi': return yiModels
-    case 'moonshot':
-    case 'kimi': return moonshotModels
     case 'opencode_go': return [
       'grok-4.7', 'grok-4.6', 'gpt-5.6-luna',
-      'glm-5.3-flash', 'glm-5.3', 'glm-5.2', 'glm-5.1',
-      'kimi-k3', 'kimi-k2.7-code', 'kimi-k2.6',
-      'longcat-2.0',
-      'deepseek-v4-pro', 'deepseek-v4-flash', 'deepseek-v4-flash-vision-exp',
-      'mimo-v2.5', 'mimo-v2.5-pro',
-      'minimax-m3', 'minimax-m2.7', 'minimax-m2.5',
       'muse-spark-1.3-contributor', 'muse-spark-1.2-contributor',
-      'qwen3.8-max', 'qwen3.8-flash', 'qwen3.7-max', 'qwen3.7-plus', 'qwen3.6-plus',
-      'hy4-preview', 'hy3', 'omen-alpha'
+      'omen-alpha'
     ]
     case 'typesafe': return ['jev-latest']
     // 与后端同源静态表：backend/internal/service/ollama_cloud_models.go 的
@@ -556,31 +437,13 @@ export function getModelsByPlatform(platform: string): string[] {
     // 各有测试钉住（对侧：ollama_cloud_models_test.go），改任一侧须同步另一侧。
     case 'ollama_cloud': return [
       'nemotron-3-super',
-      'glm-5.3',
       'gpt-oss:120b',
-      'glm-5.3-flash',
-      'kimi-k2.6',
-      'kimi-k3',
-      'deepseek-v4.1-flash',
-      'minimax-m2.7',
       'mistral-large-3:675b',
-      'glm-5.1',
-      'glm-5.2',
       'gpt-oss:20b',
-      'qwen3.5:397b',
-      'kimi-k2.7-code',
       'nemotron-3-nano:30b',
-      'minimax-m3',
       'gemma4:31b',
-      'nemotron-3-ultra',
-      'deepseek-v4-flash:0731',
-      'deepseek-v4-pro:0813'
+      'nemotron-3-ultra'
     ]
-    case 'doubao': return doubaoModels
-    case 'minimax': return minimaxModels
-    case 'baidu': return baiduModels
-    case 'spark': return sparkModels
-    case 'hunyuan': return hunyuanModels
     case 'perplexity': return perplexityModels
     default:
       // 平台清单中没有内置模型列表的多协议供应商（多为多模型聚合平台，模型多且常变）
@@ -591,6 +454,7 @@ export function getModelsByPlatform(platform: string): string[] {
 
 // 按平台获取预设映射
 export function getPresetMappingsByPlatform(platform: string) {
+  if (isRetiredPlatform(platform)) return []
   if (platform === 'openai') return openaiPresetMappings
   if (platform === 'gemini') return geminiPresetMappings
   if (platform === 'grok' || platform === 'xai') return grokPresetMappings

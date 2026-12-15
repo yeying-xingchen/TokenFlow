@@ -1028,6 +1028,7 @@ func groupEntityToService(g *dbent.Group) *service.Group {
 		SortOrder:                       g.SortOrder,
 		AllowMessagesDispatch:           g.AllowMessagesDispatch,
 		AllowLive:                       g.AllowLive,
+		CodexTicketEnabled:              g.CodexTicketEnabled,
 		ForceOpenAIFast:                 g.ForceOpenaiFast,
 		ForceOpenAIUltrafast:            g.ForceOpenaiUltrafast,
 		FreeOpenAIFast:                  g.FreeOpenaiFast,

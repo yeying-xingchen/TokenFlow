@@ -24,11 +24,7 @@ export const PROVIDER_OLLAMA_CLOUD: Provider = 'ollama_cloud'
 export const DEFAULT_GROK_ENDPOINT = 'https://api.x.ai'
 export const DEFAULT_GROK_MODEL = 'grok-4.5'
 
-/** 国产 provider 的官方 endpoint（探活模式预填；配额模式可留空）。 */
-export const DEFAULT_KIMI_ENDPOINT = 'https://api.moonshot.cn'
-export const DEFAULT_ZHIPU_ENDPOINT = 'https://open.bigmodel.cn'
-export const DEFAULT_DEEPSEEK_ENDPOINT = 'https://api.deepseek.com'
-export const DEFAULT_MINIMAX_ENDPOINT = 'https://api.minimaxi.com'
+/** 聚合平台 的官方 endpoint（探活模式预填；配额模式可留空）。 */
 export const DEFAULT_OPENCODE_GO_ENDPOINT = 'https://opencode.ai/zen/go/v1'
 // ollama_cloud 官方 OpenAI 兼容端点：探活 adapter 追加 /v1/chat/completions，
 // 与后端 DefaultOllamaCloudBaseURL (https://ollama.com/v1) 同源。
@@ -47,10 +43,6 @@ export const PROVIDERS: readonly Provider[] = [
   PROVIDER_GEMINI,
   PROVIDER_GROK,
   PROVIDER_ANTIGRAVITY,
-  PROVIDER_KIMI,
-  PROVIDER_ZHIPU,
-  PROVIDER_DEEPSEEK,
-  PROVIDER_MINIMAX,
   PROVIDER_OPENCODE_GO,
   PROVIDER_OLLAMA_CLOUD,
 ]

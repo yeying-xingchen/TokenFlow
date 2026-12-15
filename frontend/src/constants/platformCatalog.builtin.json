@@ -36,113 +36,6 @@
       "litellm_provider": "xai"
     },
     {
-      "id": "kimi",
-      "display_name": "Kimi",
-      "gateway": "openai",
-      "cn_provider": true,
-      "litellm_provider": "moonshot",
-      "multi_protocol": {
-        "default_mode": "payg",
-        "routing": "by_inbound",
-        "modes": [
-          {
-            "mode": "payg",
-            "base_urls": {
-              "anthropic": "https://api.moonshot.cn/anthropic",
-              "chat_completions": "https://api.moonshot.cn/v1",
-              "responses": "https://api.moonshot.cn/v1"
-            }
-          },
-          {
-            "mode": "coding",
-            "base_urls": {
-              "anthropic": "https://api.kimi.com/coding",
-              "chat_completions": "https://api.kimi.com/coding/v1",
-              "responses": "https://api.kimi.com/coding/v1"
-            }
-          }
-        ]
-      }
-    },
-    {
-      "id": "zhipu",
-      "display_name": "Zhipu GLM",
-      "gateway": "openai",
-      "cn_provider": true,
-      "litellm_provider": "zhipu",
-      "multi_protocol": {
-        "default_mode": "payg",
-        "routing": "by_inbound",
-        "modes": [
-          {
-            "mode": "payg",
-            "base_urls": {
-              "anthropic": "https://open.bigmodel.cn/api/anthropic",
-              "chat_completions": "https://open.bigmodel.cn/api/paas/v4"
-            }
-          },
-          {
-            "mode": "coding",
-            "base_urls": {
-              "anthropic": "https://open.bigmodel.cn/api/anthropic",
-              "chat_completions": "https://open.bigmodel.cn/api/coding/paas/v4"
-            }
-          }
-        ]
-      }
-    },
-    {
-      "id": "deepseek",
-      "display_name": "DeepSeek",
-      "gateway": "openai",
-      "cn_provider": true,
-      "litellm_provider": "deepseek",
-      "multi_protocol": {
-        "default_mode": "payg",
-        "routing": "by_inbound",
-        "responses_path": "/responses",
-        "modes": [
-          {
-            "mode": "payg",
-            "base_urls": {
-              "anthropic": "https://api.deepseek.com/anthropic",
-              "chat_completions": "https://api.deepseek.com",
-              "responses": "https://api.deepseek.com"
-            }
-          }
-        ]
-      }
-    },
-    {
-      "id": "minimax",
-      "display_name": "MiniMax",
-      "gateway": "openai",
-      "cn_provider": true,
-      "litellm_provider": "minimax",
-      "multi_protocol": {
-        "default_mode": "payg",
-        "routing": "by_inbound",
-        "modes": [
-          {
-            "mode": "payg",
-            "base_urls": {
-              "anthropic": "https://api.minimaxi.com/anthropic",
-              "chat_completions": "https://api.minimaxi.com/v1",
-              "responses": "https://api.minimaxi.com/v1"
-            }
-          },
-          {
-            "mode": "coding",
-            "base_urls": {
-              "anthropic": "https://api.minimaxi.com/anthropic",
-              "chat_completions": "https://api.minimaxi.com/v1",
-              "responses": "https://api.minimaxi.com/v1"
-            }
-          }
-        ]
-      }
-    },
-    {
       "id": "opencode_go",
       "display_name": "OpenCode",
       "gateway": "openai",
@@ -171,14 +64,6 @@
               {
                 "pattern": "muse-spark-*",
                 "protocol": "responses"
-              },
-              {
-                "pattern": "minimax-*",
-                "protocol": "anthropic"
-              },
-              {
-                "pattern": "qwen*",
-                "protocol": "anthropic"
               }
             ]
           },
@@ -204,14 +89,6 @@
               },
               {
                 "pattern": "claude-*",
-                "protocol": "anthropic"
-              },
-              {
-                "pattern": "qwen3.8-max",
-                "protocol": "chat_completions"
-              },
-              {
-                "pattern": "qwen*",
                 "protocol": "anthropic"
               }
             ]
@@ -315,10 +192,6 @@
     "openai",
     "antigravity",
     "grok",
-    "kimi",
-    "zhipu",
-    "deepseek",
-    "minimax",
     "opencode_go",
     "typesafe",
     "command_code",

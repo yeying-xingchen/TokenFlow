@@ -1,5 +1,7 @@
 export default {
   dashboard: {
+    loadError: 'Could not load your account overview',
+    refreshError: 'Some data could not be refreshed. Please try again.',
     title: 'Dashboard',
     welcomeMessage: "Welcome back! Here's an overview of your account.",
     balance: 'Balance',

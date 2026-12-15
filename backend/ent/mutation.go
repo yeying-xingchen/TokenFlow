@@ -22160,6 +22160,7 @@ type GroupMutation struct {
 	addsort_order                           *int
 	allow_messages_dispatch                 *bool
 	allow_live                              *bool
+	codex_ticket_enabled                    *bool
 	force_openai_fast                       *bool
 	force_openai_ultrafast                  *bool
 	free_openai_fast                        *bool
@@ -25023,6 +25024,42 @@ func (m *GroupMutation) ResetAllowLive() {
 	m.allow_live = nil
 }
 
+// SetCodexTicketEnabled sets the "codex_ticket_enabled" field.
+func (m *GroupMutation) SetCodexTicketEnabled(b bool) {
+	m.codex_ticket_enabled = &b
+}
+
+// CodexTicketEnabled returns the value of the "codex_ticket_enabled" field in the mutation.
+func (m *GroupMutation) CodexTicketEnabled() (r bool, exists bool) {
+	v := m.codex_ticket_enabled
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldCodexTicketEnabled returns the old "codex_ticket_enabled" field's value of the Group entity.
+// If the Group object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GroupMutation) OldCodexTicketEnabled(ctx context.Context) (v bool, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldCodexTicketEnabled is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldCodexTicketEnabled requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldCodexTicketEnabled: %w", err)
+	}
+	return oldValue.CodexTicketEnabled, nil
+}
+
+// ResetCodexTicketEnabled resets all changes to the "codex_ticket_enabled" field.
+func (m *GroupMutation) ResetCodexTicketEnabled() {
+	m.codex_ticket_enabled = nil
+}
+
 // SetForceOpenaiFast sets the "force_openai_fast" field.
 func (m *GroupMutation) SetForceOpenaiFast(b bool) {
 	m.force_openai_fast = &b
@@ -26032,7 +26069,7 @@ func (m *GroupMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *GroupMutation) Fields() []string {
-	fields := make([]string, 0, 69)
+	fields := make([]string, 0, 70)
 	if m.created_at != nil {
 		fields = append(fields, group.FieldCreatedAt)
 	}
@@ -26191,6 +26228,9 @@ func (m *GroupMutation) Fields() []string {
 	}
 	if m.allow_live != nil {
 		fields = append(fields, group.FieldAllowLive)
+	}
+	if m.codex_ticket_enabled != nil {
+		fields = append(fields, group.FieldCodexTicketEnabled)
 	}
 	if m.force_openai_fast != nil {
 		fields = append(fields, group.FieldForceOpenaiFast)
@@ -26354,6 +26394,8 @@ func (m *GroupMutation) Field(name string) (ent.Value, bool) {
 		return m.AllowMessagesDispatch()
 	case group.FieldAllowLive:
 		return m.AllowLive()
+	case group.FieldCodexTicketEnabled:
+		return m.CodexTicketEnabled()
 	case group.FieldForceOpenaiFast:
 		return m.ForceOpenaiFast()
 	case group.FieldForceOpenaiUltrafast:
@@ -26501,6 +26543,8 @@ func (m *GroupMutation) OldField(ctx context.Context, name string) (ent.Value, e
 		return m.OldAllowMessagesDispatch(ctx)
 	case group.FieldAllowLive:
 		return m.OldAllowLive(ctx)
+	case group.FieldCodexTicketEnabled:
+		return m.OldCodexTicketEnabled(ctx)
 	case group.FieldForceOpenaiFast:
 		return m.OldForceOpenaiFast(ctx)
 	case group.FieldForceOpenaiUltrafast:
@@ -26912,6 +26956,13 @@ func (m *GroupMutation) SetField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetAllowLive(v)
+		return nil
+	case group.FieldCodexTicketEnabled:
+		v, ok := value.(bool)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetCodexTicketEnabled(v)
 		return nil
 	case group.FieldForceOpenaiFast:
 		v, ok := value.(bool)
@@ -27694,6 +27745,9 @@ func (m *GroupMutation) ResetField(name string) error {
 		return nil
 	case group.FieldAllowLive:
 		m.ResetAllowLive()
+		return nil
+	case group.FieldCodexTicketEnabled:
+		m.ResetCodexTicketEnabled()
 		return nil
 	case group.FieldForceOpenaiFast:
 		m.ResetForceOpenaiFast()

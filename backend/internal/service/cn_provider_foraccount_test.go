@@ -43,10 +43,10 @@ func TestValidateCodingPlanAccount_Matrix(t *testing.T) {
 	}{
 		{name: "nil", account: nil, wantReason: "CN_QUOTA_ACCOUNT_NOT_FOUND"},
 		{name: "non cn provider", account: &Account{ID: 3, Platform: PlatformAnthropic}, wantReason: "CN_QUOTA_INVALID_PLATFORM"},
-		{name: "payg has no quota endpoint", account: paygAccount(PlatformKimi), wantReason: "CN_QUOTA_NOT_CODING_PLAN"},
-		{name: "kimi coding ok", account: codingAccount(PlatformKimi)},
-		{name: "zhipu coding ok", account: codingAccount(PlatformZhipu)},
-		{name: "minimax coding ok", account: codingAccount(PlatformMiniMax)},
+		{name: "retired coding", account: codingAccount(PlatformKimi), wantReason: "CN_QUOTA_INVALID_PLATFORM"},
+		{name: "opencode go", account: codingAccount(PlatformOpenCodeGo)},
+		{name: "command code", account: paygAccount(PlatformCommandCode)},
+		{name: "cline", account: paygAccount(PlatformCline)},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -68,9 +68,9 @@ func TestValidatePayGAccount_Matrix(t *testing.T) {
 	}{
 		{name: "nil", account: nil, wantReason: "CN_BALANCE_ACCOUNT_NOT_FOUND"},
 		{name: "non cn provider", account: &Account{ID: 3, Platform: PlatformAnthropic}, wantReason: "CN_BALANCE_INVALID_PLATFORM"},
-		{name: "coding has no balance endpoint", account: codingAccount(PlatformKimi), wantReason: "CN_BALANCE_CODING_PLAN"},
-		{name: "kimi payg ok", account: paygAccount(PlatformKimi)},
-		{name: "deepseek payg ok", account: paygAccount(PlatformDeepseek)},
+		{name: "retired payg", account: paygAccount(PlatformDeepseek), wantReason: "CN_BALANCE_INVALID_PLATFORM"},
+		{name: "cline", account: paygAccount(PlatformCline)},
+		{name: "command code", account: paygAccount(PlatformCommandCode)},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -90,7 +90,9 @@ func TestCNProviderQuotaService_QueryUsageForAccount_RejectsInvalidAccount(t *te
 	upstream := &recordingHTTPUpstream{}
 	svc := NewCNProviderQuotaService(repo, nil, upstream, nil)
 
-	_, err := svc.QueryUsageForAccount(context.Background(), paygAccount(PlatformKimi))
+	zen := paygAccount(PlatformOpenCodeGo)
+	zen.Credentials["account_mode"] = AccountModeZen
+	_, err := svc.QueryUsageForAccount(context.Background(), zen)
 	requireReason(t, err, "CN_QUOTA_NOT_CODING_PLAN")
 	require.Zero(t, upstream.calls)
 
@@ -104,8 +106,8 @@ func TestCNProviderBalanceService_QueryBalanceForAccount_RejectsInvalidAccount(t
 	upstream := &recordingHTTPUpstream{}
 	svc := NewCNProviderBalanceService(repo, nil, upstream, nil)
 
-	_, err := svc.QueryBalanceForAccount(context.Background(), codingAccount(PlatformKimi))
-	requireReason(t, err, "CN_BALANCE_CODING_PLAN")
+	_, err := svc.QueryBalanceForAccount(context.Background(), codingAccount(PlatformOpenCodeGo))
+	requireReason(t, err, "CN_BALANCE_INVALID_PLATFORM")
 	require.Zero(t, upstream.calls)
 
 	_, err = svc.QueryBalanceForAccount(context.Background(), &Account{ID: 9, Platform: PlatformAnthropic})
@@ -116,11 +118,24 @@ func TestCNProviderBalanceService_QueryBalanceForAccount_RejectsInvalidAccount(t
 // ID 入口与 ForAccount 入口对同一账号的行为一致（loadCodingPlanAccount 的
 // 加载后校验 = validateCodingPlanAccount；余额侧对称）。
 func TestCNProviderServices_IDEntryAppliesSameValidation(t *testing.T) {
-	repo := &fakeCNProbeAccountRepo{account: paygAccount(PlatformKimi)}
-	upstream := &recordingHTTPUpstream{}
-	svc := NewCNProviderQuotaService(repo, nil, upstream, nil)
-
-	_, err := svc.QueryUsage(context.Background(), 2)
-	requireReason(t, err, "CN_QUOTA_NOT_CODING_PLAN")
-	require.Zero(t, upstream.calls)
+	ctx := context.Background()
+	for _, platform := range []string{PlatformKimi, PlatformZhipu, PlatformDeepseek, PlatformMiniMax} {
+		for _, account := range []*Account{codingAccount(platform), paygAccount(platform)} {
+			t.Run(platform+"/"+account.GetAccountMode(), func(t *testing.T) {
+				repo := &fakeCNProbeAccountRepo{account: account}
+				upstream := &recordingHTTPUpstream{}
+				quota := NewCNProviderQuotaService(repo, nil, upstream, nil)
+				balance := NewCNProviderBalanceService(repo, nil, upstream, nil)
+				_, err := quota.QueryUsage(ctx, account.ID)
+				requireReason(t, err, "CN_QUOTA_INVALID_PLATFORM")
+				_, err = quota.QueryUsageForAccount(ctx, account)
+				requireReason(t, err, "CN_QUOTA_INVALID_PLATFORM")
+				_, err = balance.QueryBalance(ctx, account.ID)
+				requireReason(t, err, "CN_BALANCE_INVALID_PLATFORM")
+				_, err = balance.QueryBalanceForAccount(ctx, account)
+				requireReason(t, err, "CN_BALANCE_INVALID_PLATFORM")
+				require.Zero(t, upstream.calls)
+			})
+		}
+	}
 }

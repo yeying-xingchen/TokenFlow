@@ -153,15 +153,15 @@ func TestCompositePoolAttemptChannelRestricted_ScopesToSelectedPlatform(t *testi
 	require.False(t, svc.CompositePoolAttemptChannelRestricted(
 		poolAttemptCtx(PlatformOpenAI), &groupID, &Account{Platform: PlatformOpenAI}, "gpt-4", false))
 
-	// 选中 deepseek 账号：gpt-4 不在 deepseek 作用域定价内 → 拒绝该平台。
+	// 选中 cline 账号：gpt-4 不在 cline 作用域定价内 → 拒绝该平台。
 	// （无 resolved 的旧作用域会跨平台扫到 openai 行而误放行——即本修复目标。）
 	require.True(t, svc.CompositePoolAttemptChannelRestricted(
-		poolAttemptCtx(PlatformDeepseek), &groupID, &Account{Platform: PlatformDeepseek}, "gpt-4", false))
+		poolAttemptCtx(PlatformCline), &groupID, &Account{Platform: PlatformCline}, "gpt-4", false))
 
 	// 无 attempt ctx（池原 ctx，无 resolved）：复现旧缺陷语义作对照——跨平台扫描
-	// 把 openai 行的 gpt-* 当作命中，deepseek 账号被误放行。
+	// 把 openai 行的 gpt-* 当作命中，cline 账号被误放行。
 	require.False(t, svc.CompositePoolAttemptChannelRestricted(
-		context.Background(), &groupID, &Account{Platform: PlatformDeepseek}, "gpt-4", false))
+		context.Background(), &groupID, &Account{Platform: PlatformCline}, "gpt-4", false))
 }
 
 func TestCompositePoolAttemptChannelRestricted_UpstreamBillingSourcePerAccount(t *testing.T) {
@@ -174,7 +174,7 @@ func TestCompositePoolAttemptChannelRestricted_UpstreamBillingSourcePerAccount(t
 		RestrictModels:     true,
 		BillingModelSource: BillingModelSourceUpstream,
 		ModelPricing: []ChannelModelPricing{
-			{Platform: PlatformDeepseek, Models: []string{"deepseek-chat"}},
+			{Platform: PlatformCline, Models: []string{"gpt-4.1-mini"}},
 		},
 	}
 	svc := newPoolAttemptOpenAIGateway(newPoolAttemptChannelService(t, ch))
@@ -183,24 +183,24 @@ func TestCompositePoolAttemptChannelRestricted_UpstreamBillingSourcePerAccount(t
 		Platform: PlatformOpenAI, Type: AccountTypeAPIKey,
 		Credentials: map[string]any{
 			"api_key": "k", "base_url": "https://openai-fake.test/v1",
-			"model_mapping": map[string]any{"gpt-4": "deepseek-chat"},
+			"model_mapping": map[string]any{"gpt-4": "gpt-4.1-mini"},
 		},
 	}
 
-	// openai 账号把 gpt-4 映射为 deepseek-chat，但 openai 作用域没有该定价 → 拒绝。
+	// openai 账号把 gpt-4 映射为 gpt-4.1-mini，但 openai 作用域没有该定价 → 拒绝。
 	require.True(t, svc.CompositePoolAttemptChannelRestricted(
 		poolAttemptCtx(PlatformOpenAI), &groupID, openAIAccount, "gpt-4", false))
 
-	// deepseek 作用域存在 deepseek-chat 定价 → 放行。
-	deepseekAccount := &Account{
-		Platform: PlatformDeepseek, Type: AccountTypeAPIKey,
+	// cline 作用域存在 gpt-4.1-mini 定价 → 放行。
+	clineAccount := &Account{
+		Platform: PlatformCline, Type: AccountTypeAPIKey,
 		Credentials: map[string]any{
-			"api_key": "k", "base_url": "https://deepseek-fake.test/v1",
-			"model_mapping": map[string]any{"gpt-4": "deepseek-chat"},
+			"api_key": "k", "base_url": "https://cline-fake.test/v1",
+			"model_mapping": map[string]any{"gpt-4": "gpt-4.1-mini"},
 		},
 	}
 	require.False(t, svc.CompositePoolAttemptChannelRestricted(
-		poolAttemptCtx(PlatformDeepseek), &groupID, deepseekAccount, "gpt-4", false))
+		poolAttemptCtx(PlatformCline), &groupID, clineAccount, "gpt-4", false))
 }
 
 func TestCompositePoolAttemptChannelMapping_ScopesToSelectedPlatform(t *testing.T) {
@@ -210,8 +210,8 @@ func TestCompositePoolAttemptChannelMapping_ScopesToSelectedPlatform(t *testing.
 		GroupIDs:           []int64{poolAttemptGroupID},
 		BillingModelSource: BillingModelSourceRequested,
 		ModelMapping: map[string]map[string]string{
-			PlatformOpenAI:   {"gpt-4": "gpt-4o"},
-			PlatformDeepseek: {"deepseek-flash": "deepseek-chat"},
+			PlatformOpenAI: {"gpt-4": "gpt-4o"},
+			PlatformCline:  {"gpt-4o-mini": "gpt-4.1-mini"},
 		},
 	}
 	svc := newPoolAttemptOpenAIGateway(newPoolAttemptChannelService(t, ch))
@@ -221,10 +221,10 @@ func TestCompositePoolAttemptChannelMapping_ScopesToSelectedPlatform(t *testing.
 	require.True(t, openAIMapping.Mapped)
 	require.Equal(t, "gpt-4o", openAIMapping.MappedModel)
 
-	// 同一模型在 deepseek 作用域没有映射 → 保持原模型直通，不跨平台串 openai 行。
-	deepseekMapping := svc.CompositePoolAttemptChannelMapping(poolAttemptCtx(PlatformDeepseek), &groupID, "gpt-4")
-	require.False(t, deepseekMapping.Mapped)
-	require.Equal(t, "gpt-4", deepseekMapping.MappedModel)
+	// 同一模型在 cline 作用域没有映射 → 保持原模型直通，不跨平台串 openai 行。
+	clineMapping := svc.CompositePoolAttemptChannelMapping(poolAttemptCtx(PlatformCline), &groupID, "gpt-4")
+	require.False(t, clineMapping.Mapped)
+	require.Equal(t, "gpt-4", clineMapping.MappedModel)
 }
 
 func TestCompositePoolAttemptChannelHelpers_NilGuards(t *testing.T) {
@@ -317,13 +317,13 @@ func newCompositePoolGateService() (*OpenAIGatewayService, *compositePoolGateSti
 	// mapping 声明与 routes 夹具一致：池 claims 能力门按 mapping key 判定。
 	credentials := map[string]any{
 		"api_key":       "k",
-		"base_url":      "https://deepseek-pool-fake.test/v1",
-		"model_mapping": map[string]any{"deepseek-flash": "deepseek-chat"},
+		"base_url":      "https://cline-pool-fake.test/v1",
+		"model_mapping": map[string]any{"gpt-4o-mini": "gpt-4.1-mini"},
 	}
 	svc := &OpenAIGatewayService{
 		cache: stickyCache,
 		accountRepo: &compositePoolGateAccountRepo{byID: map[int64]*Account{
-			4333: {ID: 4333, Platform: PlatformDeepseek, Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true, Concurrency: 4, Credentials: credentials},
+			4333: {ID: 4333, Platform: PlatformCline, Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true, Concurrency: 4, Credentials: credentials},
 			4334: {ID: 4334, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true, Concurrency: 4},
 		}},
 		cfg: &config.Config{},
@@ -331,21 +331,21 @@ func newCompositePoolGateService() (*OpenAIGatewayService, *compositePoolGateSti
 	return svc, stickyCache
 }
 
-// sticky 账号 X（deepseek）在平台被 deny 时：早退返回 nil 且零 delete——即使 X 不在
+// sticky 账号 X（cline）在平台被 deny 时：早退返回 nil 且零 delete——即使 X 不在
 // excludedIDs（即失败的不是 X 自己，而是同平台的兄弟账号 Y）。
 func TestCompositePoolStickyGateSkipsDeniedPlatformWithoutDelete(t *testing.T) {
 	svc, stickyCache := newCompositePoolGateService()
 	groupID := int64(4330)
-	base := WithCompositeCandidatePlatforms(context.Background(), []string{PlatformDeepseek, PlatformOpenAI})
-	deniedCtx := WithCompositePoolDeniedPlatforms(base, []string{PlatformDeepseek})
+	base := WithCompositeCandidatePlatforms(context.Background(), []string{PlatformCline, PlatformOpenAI})
+	deniedCtx := WithCompositePoolDeniedPlatforms(base, []string{PlatformCline})
 
 	// 非空洞前提：同夹具下 X 可正常加载（排除"加载失败导致 nil"的假阳性）。
 	fetched, err := svc.getSchedulableAccount(context.Background(), 4333)
 	require.NoError(t, err)
 	require.NotNil(t, fetched)
-	require.Equal(t, PlatformDeepseek, fetched.Platform)
+	require.Equal(t, PlatformCline, fetched.Platform)
 
-	account := svc.tryStickySessionHit(deniedCtx, &groupID, PlatformOpenAI, "sess-gate", "deepseek-flash", nil, false, 0, OpenAIEndpointCapabilityChatCompletions)
+	account := svc.tryStickySessionHit(deniedCtx, &groupID, PlatformOpenAI, "sess-gate", "gpt-4o-mini", nil, false, 0, OpenAIEndpointCapabilityChatCompletions)
 	require.Nil(t, account, "denied-platform sticky account must be temporarily skipped")
 	require.Equal(t, 0, stickyCache.deletes, "temporary denial must not delete the sticky binding")
 }
@@ -354,25 +354,25 @@ func TestCompositePoolStickyGateSkipsDeniedPlatformWithoutDelete(t *testing.T) {
 func TestCompositePoolListGateFiltersDeniedPlatforms(t *testing.T) {
 	svc, _ := newCompositePoolGateService()
 	groupID := int64(4330)
-	base := WithCompositeCandidatePlatforms(context.Background(), []string{PlatformDeepseek, PlatformOpenAI})
-	deniedCtx := WithCompositePoolDeniedPlatforms(base, []string{PlatformDeepseek})
+	base := WithCompositeCandidatePlatforms(context.Background(), []string{PlatformCline, PlatformOpenAI})
+	deniedCtx := WithCompositePoolDeniedPlatforms(base, []string{PlatformCline})
 
-	accounts, err := svc.listSchedulableAccountsForCompositePool(deniedCtx, &groupID, []string{PlatformDeepseek, PlatformOpenAI})
+	accounts, err := svc.listSchedulableAccountsForCompositePool(deniedCtx, &groupID, []string{PlatformCline, PlatformOpenAI})
 	require.NoError(t, err)
 	for _, account := range accounts {
-		require.NotEqual(t, PlatformDeepseek, account.Platform, "denied platform must be filtered from the pool list")
+		require.NotEqual(t, PlatformCline, account.Platform, "denied platform must be filtered from the pool list")
 	}
 
-	single, err := svc.listSchedulableAccountsSinglePlatform(deniedCtx, &groupID, PlatformDeepseek)
+	single, err := svc.listSchedulableAccountsSinglePlatform(deniedCtx, &groupID, PlatformCline)
 	require.NoError(t, err)
 	require.Empty(t, single, "single-platform listing under a denied attempt ctx must return an empty bucket")
 
 	// 对照：无 denied overlay 时两个平台桶都可用。
-	accounts, err = svc.listSchedulableAccountsForCompositePool(base, &groupID, []string{PlatformDeepseek, PlatformOpenAI})
+	accounts, err = svc.listSchedulableAccountsForCompositePool(base, &groupID, []string{PlatformCline, PlatformOpenAI})
 	require.NoError(t, err)
 	platforms := map[string]bool{}
 	for _, account := range accounts {
 		platforms[account.Platform] = true
 	}
-	require.True(t, platforms[PlatformDeepseek] && platforms[PlatformOpenAI])
+	require.True(t, platforms[PlatformCline] && platforms[PlatformOpenAI])
 }

@@ -217,6 +217,9 @@ func (s *ChannelMonitorService) Duplicate(
 		return nil, err
 	}
 
+	if err := source.validateTarget(); err != nil {
+		return nil, err
+	}
 	plainAPIKey, err := s.decryptAPIKeyForDuplicate(source)
 	if err != nil {
 		return nil, err
@@ -370,7 +373,7 @@ func cloneChannelMonitorJSONMap(source map[string]any) (map[string]any, error) {
 // 按 check_mode 分支：probe 沿用 endpoint+api_key 必填；quota 只需关联账号；
 // quota_probe 两者皆需。
 func validateCreateParams(p ChannelMonitorCreateParams) error {
-	if err := validateProvider(p.Provider); err != nil {
+	if err := validateMonitorTarget(p.Provider, p.PrimaryModel, p.ExtraModels, p.BodyOverrideMode, p.BodyOverride); err != nil {
 		return err
 	}
 	checkMode := defaultCheckMode(p.CheckMode)
@@ -534,7 +537,7 @@ func (s *ChannelMonitorService) revalidateLinkedAccount(ctx context.Context, m *
 		m.AccountID = nil
 		return nil
 	}
-	// 能力失配（如 deepseek coding / zhipu payg / API-Key 型海外账号）：
+	// 能力失配（如 API-Key 型 OpenAI 账号）：
 	// quota 模式显式报错（有该类存量监控时编辑会被拦，出路是换账号或切 probe），
 	// probe 模式账号无用途，静默解绑。
 	if err := monitorAccountQuotaCapability(account); err != nil {
@@ -612,6 +615,9 @@ func (s *ChannelMonitorService) RunCheck(ctx context.Context, id int64) ([]*Chec
 	}
 	m, err := s.Get(ctx, id) // 已解密 APIKey
 	if err != nil {
+		return nil, err
+	}
+	if err := m.validateTarget(); err != nil {
 		return nil, err
 	}
 	checkMode := defaultCheckMode(m.CheckMode)
@@ -749,10 +755,15 @@ func (s *ChannelMonitorService) ListEnabledMonitors(ctx context.Context) ([]*Cha
 	if err != nil {
 		return nil, err
 	}
+	active := make([]*ChannelMonitor, 0, len(all))
 	for _, m := range all {
+		if m.validateTarget() != nil {
+			continue
+		}
 		s.decryptInPlace(m)
+		active = append(active, m)
 	}
-	return all, nil
+	return active, nil
 }
 
 // cleanupOldHistory 删除 monitorHistoryRetentionDays 天之前的明细历史记录。
@@ -961,7 +972,13 @@ func applyMonitorUpdate(existing *ChannelMonitor, p ChannelMonitorUpdateParams) 
 			return err
 		}
 	}
-	return applyMonitorAdvancedUpdate(existing, p, providerChanged)
+	if err := applyMonitorAdvancedUpdate(existing, p, providerChanged); err != nil {
+		return err
+	}
+	if existing.Enabled || p.PrimaryModel != nil || p.ExtraModels != nil || p.BodyOverride != nil || p.BodyOverrideMode != nil || p.Provider != nil {
+		return existing.validateTarget()
+	}
+	return nil
 }
 
 // applyMonitorAdvancedUpdate 处理自定义请求快照相关字段，从 applyMonitorUpdate 拆出避免过长。

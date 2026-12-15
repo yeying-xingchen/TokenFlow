@@ -550,9 +550,12 @@ func (s *GatewayService) handleStreamingResponseAnthropicAPIKeyPassthrough(
 			}
 
 			line := ev.line
-			if data, ok := extractAnthropicSSEDataLine(line); ok {
+			data, isData := extractAnthropicSSEDataLine(line)
+			if isData {
 				trimmed := strings.TrimSpace(data)
-				observer.ObserveAnthropic([]byte(trimmed))
+				if strings.Contains(trimmed, `"model"`) || strings.Contains(trimmed, `\u`) {
+					observer.ObserveAnthropic(streamEventBytes(trimmed))
+				}
 				if anthropicStreamEventIsTerminal("", trimmed) {
 					sawTerminalEvent = true
 				}
@@ -568,7 +571,7 @@ func (s *GatewayService) handleStreamingResponseAnthropicAPIKeyPassthrough(
 				}
 			}
 
-			if data, ok := extractAnthropicSSEDataLine(line); ok && clientModel != "" && gjson.Get(data, "type").String() == "message_start" && gjson.Get(data, "message.model").Exists() {
+			if isData && clientModel != "" && gjson.Get(data, "type").String() == "message_start" && gjson.Get(data, "message.model").Exists() {
 				if rewritten, err := sjson.Set(data, "message.model", clientModel); err == nil {
 					line = "data: " + rewritten
 				}
@@ -652,35 +655,37 @@ func parseSSEUsagePassthrough(data string, usage *ClaudeUsage) {
 		return
 	}
 
+	// Most content deltas contain no usage at all. Keep escaped keys and
+	// vendor-specific events on the full path, regardless of the event type.
+	if !strings.Contains(data, `"usage"`) && !strings.Contains(data, `\u`) {
+		return
+	}
 	parsed := gjson.Parse(data)
-	switch parsed.Get("type").String() {
-	case "message_start":
-		msgUsage := parsed.Get("message.usage")
-		if msgUsage.Exists() {
-			usage.InputTokens = int(msgUsage.Get("input_tokens").Int())
-			// 与通用解析一致：保留 message_start 已上报的输出用量，message_delta 的累计值随后覆盖。
-			if v := msgUsage.Get("output_tokens").Int(); v > 0 {
-				usage.OutputTokens = int(v)
-			}
-
-			mergeRawAnthropicCacheCreationUsage(msgUsage, usage)
-		}
-	case "message_delta":
-		deltaUsage := parsed.Get("usage")
-		if deltaUsage.Exists() {
-			if v := deltaUsage.Get("input_tokens").Int(); v > 0 {
+	eventType := parsed.Get("type").String()
+	var usageNode gjson.Result
+	if eventType == "message_start" {
+		usageNode = parsed.Get("message.usage")
+	} else {
+		usageNode = parsed.Get("usage")
+	}
+	if eventType == "message_start" || eventType == "message_delta" {
+		if usageNode.Exists() {
+			if v := usageNode.Get("input_tokens").Int(); eventType == "message_start" || v > 0 {
 				usage.InputTokens = int(v)
 			}
-			if v := deltaUsage.Get("output_tokens").Int(); v > 0 {
+			if v := usageNode.Get("output_tokens").Int(); v > 0 {
 				usage.OutputTokens = int(v)
 			}
-			mergeRawAnthropicCacheCreationUsage(deltaUsage, usage)
+			mergeRawAnthropicCacheCreationUsage(usageNode, usage)
 		}
-	default:
-		usageNode := parsed.Get("usage")
-		if !usageNode.Exists() || usageNode.Type == gjson.Null {
-			usageNode = parsed.Get("message.usage")
-		}
+	}
+	if eventType != "message_start" && (!usageNode.Exists() || usageNode.Type == gjson.Null) {
+		usageNode = parsed.Get("message.usage")
+	}
+	if !usageNode.Exists() {
+		return
+	}
+	if eventType != "message_start" && eventType != "message_delta" {
 		mergeRawAnthropicCacheCreationUsage(usageNode, usage)
 	}
 
@@ -689,13 +694,6 @@ func parseSSEUsagePassthrough(data string, usage *ClaudeUsage) {
 	// uncached input. prompt_tokens remains the total in both events. Normalize
 	// to ClaudeUsage's mutually-exclusive buckets so downstream billing does not
 	// subtract cache tokens from an already-uncached value.
-	usageNode := parsed.Get("usage")
-	if parsed.Get("type").String() == "message_start" {
-		usageNode = parsed.Get("message.usage")
-	}
-	if !usageNode.Exists() || usageNode.Type == gjson.Null {
-		usageNode = parsed.Get("message.usage")
-	}
 	for _, path := range []string{"cache_read_input_tokens", "cached_tokens", "prompt_tokens_details.cached_tokens", "prompt_cache_hit_tokens"} {
 		if value := usageNode.Get(path); value.Exists() && value.Type != gjson.Null {
 			if tokens := int(value.Int()); tokens > 0 {

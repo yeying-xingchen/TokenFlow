@@ -30,7 +30,7 @@ func TestOpenAINativeAnthropicReasoningPricingUsesForwardedEffort(t *testing.T) 
 				{"", "", 1},
 			} {
 				t.Run(fmt.Sprintf("%s/stream=%t/effort=%s", endpoint, stream, tc.effort), func(t *testing.T) {
-					request := map[string]any{"model": "k3", "stream": stream}
+					request := map[string]any{"model": "gpt-oss:120b-cloud", "stream": stream}
 					if endpoint == "responses" {
 						request["input"] = "hello"
 						if tc.effort != "" {
@@ -70,7 +70,7 @@ func TestOpenAINativeAnthropicReasoningPricingUsesForwardedEffort(t *testing.T) 
 	}
 }
 
-func TestOpenAIMessagesGLMReasoningPricingUsesForwardedEffort(t *testing.T) {
+func TestOpenAIMessagesChatReasoningPricingUsesForwardedEffort(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	for _, stream := range []bool{false, true} {
 		for _, tc := range []struct {
@@ -79,20 +79,20 @@ func TestOpenAIMessagesGLMReasoningPricingUsesForwardedEffort(t *testing.T) {
 			wantEffort string
 			wantCost   float64
 		}{
-			{"medium", "", "high", 2},
-			{"xhigh", "", "max", 3},
+			{"high", "", "high", 2},
+			{"max", "", "max", 3},
 			{"xhigh", "medium", "medium", 1.5},
-			{"low", "medium", "medium", 1.5},
+			{"high", "medium", "medium", 1.5},
 		} {
 			t.Run(fmt.Sprintf("stream=%t/effort=%s/policy=%s", stream, tc.effort, tc.maxPolicy), func(t *testing.T) {
 				for _, overLimit := range []string{"", ReasoningEffortOverLimitDowngrade, ReasoningEffortOverLimitDeny} {
 					t.Run("overLimit="+overLimit, func(t *testing.T) {
-						body := []byte(fmt.Sprintf(`{"model":"glm-5.2","stream":%t,"max_tokens":32,"output_config":{"effort":%q},"messages":[{"role":"user","content":"hello"}]}`, stream, tc.effort))
-						responseBody := `{"id":"chatcmpl_glm","object":"chat.completion","model":"glm-5.2","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1000000,"completion_tokens":2,"total_tokens":1000002}}`
+						body := []byte(fmt.Sprintf(`{"model":"gpt-5.6","stream":%t,"max_tokens":32,"output_config":{"effort":%q},"messages":[{"role":"user","content":"hello"}]}`, stream, tc.effort))
+						responseBody := `{"id":"chatcmpl_gpt","object":"chat.completion","model":"gpt-5.6","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1000000,"completion_tokens":2,"total_tokens":1000002}}`
 						contentType := "application/json"
 						if stream {
 							contentType = "text/event-stream"
-							responseBody = "data: " + `{"id":"chatcmpl_glm","object":"chat.completion.chunk","model":"glm-5.2","choices":[{"index":0,"delta":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1000000,"completion_tokens":2,"total_tokens":1000002}}` + "\n\ndata: [DONE]\n\n"
+							responseBody = "data: " + `{"id":"chatcmpl_gpt","object":"chat.completion.chunk","model":"gpt-5.6","choices":[{"index":0,"delta":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1000000,"completion_tokens":2,"total_tokens":1000002}}` + "\n\ndata: [DONE]\n\n"
 						}
 						upstream := &httpUpstreamRecorder{resp: &http.Response{
 							StatusCode: http.StatusOK,

@@ -38,6 +38,31 @@ func TestCompositeAccountClaimsModel_ExplicitMappingExactAndWildcard(t *testing.
 	require.False(t, CompositeAccountClaimsModel(account, "empty-target"))
 }
 
+func TestCompositeAccountClaimsModel_RejectsRetiredPlatformsAndMappings(t *testing.T) {
+	for _, platform := range []string{PlatformKimi, PlatformZhipu, PlatformDeepseek, PlatformMiniMax} {
+		account := &Account{
+			Platform: platform, Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true,
+			Credentials: map[string]any{"model_mapping": map[string]any{"public-alias": "gpt-5"}},
+		}
+		require.False(t, account.IsSchedulable(), platform)
+		require.False(t, account.IsModelSupported("public-alias"), platform)
+		require.False(t, CompositeAccountClaimsModel(account, "public-alias"), platform)
+	}
+	account := &Account{
+		Platform: PlatformOpenAI, Type: AccountTypeAPIKey,
+		Credentials: map[string]any{"model_mapping": map[string]any{
+			"public-alias": "deepseek-chat",
+			"team-*":       "openrouter/moonshotai/kimi-k2:free",
+			"*":            "gpt-5",
+		}},
+	}
+	for _, model := range []string{"public-alias", "team-coder", "qwen3-coder"} {
+		require.False(t, account.IsModelSupported(model), model)
+		require.False(t, CompositeAccountClaimsModel(account, model), model)
+	}
+	require.True(t, CompositeAccountClaimsModel(account, "active-alias"))
+}
+
 // 规则A（归一化回退）：既有平台归一化后的命中仍算 claim。
 func TestCompositeAccountClaimsModel_NormalizedLookupHit(t *testing.T) {
 	account := &Account{
@@ -51,35 +76,35 @@ func TestCompositeAccountClaimsModel_NormalizedLookupHit(t *testing.T) {
 
 // 规则B：空 mapping 仅当 detector 平台一致且 IsModelSupported 通过。
 func TestCompositeAccountClaimsModel_EmptyMappingNativeOnly(t *testing.T) {
-	deepseek := &Account{Platform: PlatformDeepseek}
-	// 使用受支持的 DeepSeek 模型名（空 mapping native claim 受官方白名单约束）。
-	require.True(t, CompositeAccountClaimsModel(deepseek, "deepseek-flash"))
+	anthropic := &Account{Platform: PlatformAnthropic}
+	// 仅 detector 匹配的原生平台可以声明该模型。
+	require.True(t, CompositeAccountClaimsModel(anthropic, "claude-sonnet-4-5"))
 
 	// detector 平台不一致的空 mapping 账号不得冒领（测试 b 的谓词面）。
 	openAI := &Account{Platform: PlatformOpenAI}
-	require.False(t, CompositeAccountClaimsModel(openAI, "deepseek-flash"))
-	zhipu := &Account{Platform: PlatformZhipu}
-	require.False(t, CompositeAccountClaimsModel(zhipu, "deepseek-flash"))
+	require.False(t, CompositeAccountClaimsModel(openAI, "claude-sonnet-4-5"))
+	cline := &Account{Platform: PlatformCline}
+	require.False(t, CompositeAccountClaimsModel(cline, "claude-sonnet-4-5"))
 
 	// detector 不认识的模型，空 mapping 任何平台都不得 claim。
-	require.False(t, CompositeAccountClaimsModel(deepseek, "unknown-alias"))
+	require.False(t, CompositeAccountClaimsModel(anthropic, "unknown-alias"))
 }
 
 // opencode_go 无 detector 分支：空 mapping 永不入池（评审C修正，测试 c），
 // 仅显式 mapping 命中可入池。
 func TestCompositeAccountClaimsModel_OpenCodeGoRequiresExplicitMapping(t *testing.T) {
 	opencode := &Account{Platform: PlatformOpenCodeGo}
-	require.False(t, CompositeAccountClaimsModel(opencode, "deepseek-chat"))
+	require.False(t, CompositeAccountClaimsModel(opencode, "omen-alpha"))
 	require.False(t, CompositeAccountClaimsModel(opencode, "gpt-5"))
 	require.False(t, CompositeAccountClaimsModel(opencode, "unknown-alias"))
 
 	mapped := &Account{
 		Platform: PlatformOpenCodeGo,
 		Credentials: map[string]any{
-			"model_mapping": map[string]any{"deepseek-chat": "deepseek-chat"},
+			"model_mapping": map[string]any{"omen-alpha": "omen-alpha"},
 		},
 	}
-	require.True(t, CompositeAccountClaimsModel(mapped, "deepseek-chat"))
+	require.True(t, CompositeAccountClaimsModel(mapped, "omen-alpha"))
 	require.False(t, CompositeAccountClaimsModel(mapped, "gpt-5"))
 }
 
@@ -87,17 +112,17 @@ func TestCompositeAccountClaimsModel_OpenCodeGoRequiresExplicitMapping(t *testin
 func TestCompositeAccountClaimsModel_OpenAIOAuthKeepsServableRestriction(t *testing.T) {
 	oauth := &Account{Platform: PlatformOpenAI, Type: AccountTypeOAuth}
 	require.True(t, CompositeAccountClaimsModel(oauth, "gpt-5"))
-	require.False(t, CompositeAccountClaimsModel(oauth, "deepseek-v4-pro"))
+	require.False(t, CompositeAccountClaimsModel(oauth, "claude-sonnet-4-5"))
 
 	// 显式映射命中仍按规则A claim。
 	mapped := &Account{
 		Platform: PlatformOpenAI,
 		Type:     AccountTypeOAuth,
 		Credentials: map[string]any{
-			"model_mapping": map[string]any{"deepseek-v4-pro": "deepseek-v4-pro"},
+			"model_mapping": map[string]any{"claude-sonnet-4-5": "claude-sonnet-4-5"},
 		},
 	}
-	require.True(t, CompositeAccountClaimsModel(mapped, "deepseek-v4-pro"))
+	require.True(t, CompositeAccountClaimsModel(mapped, "claude-sonnet-4-5"))
 }
 
 // Grok 默认映射经 GetModelMapping 生效，归入规则A（与转发阶段映射一致）。
@@ -112,13 +137,13 @@ func TestCompositeAccountClaimsModel_GrokDefaultMappingUsesRuleA(t *testing.T) {
 // 无声明且不回落通配。
 func TestCompositeAccountClaimStrength(t *testing.T) {
 	exact := &Account{
-		Platform: PlatformDeepseek,
+		Platform: PlatformOpenCodeGo,
 		Credentials: map[string]any{
-			"model_mapping": map[string]any{"deepseek-chat": "deepseek-chat"},
+			"model_mapping": map[string]any{"omen-alpha": "omen-alpha"},
 		},
 	}
-	require.Equal(t, CompositeClaimExplicit, CompositeAccountClaimStrength(exact, "deepseek-chat"))
-	require.Equal(t, CompositeClaimNone, CompositeAccountClaimStrength(exact, "deepseek-v4"))
+	require.Equal(t, CompositeClaimExplicit, CompositeAccountClaimStrength(exact, "omen-alpha"))
+	require.Equal(t, CompositeClaimNone, CompositeAccountClaimStrength(exact, "claude-sonnet-4"))
 
 	wildcard := &Account{
 		Platform: PlatformOpenAI,
@@ -145,9 +170,9 @@ func TestCompositeAccountClaimStrength(t *testing.T) {
 	}
 	require.Equal(t, CompositeClaimNone, CompositeAccountClaimStrength(emptyTarget, "empty-alias"))
 
-	// 受控 native 空 mapping 与精确同强等级（模型名须在 deepseek 官方白名单内）。
-	native := &Account{Platform: PlatformDeepseek}
-	require.Equal(t, CompositeClaimExplicit, CompositeAccountClaimStrength(native, "deepseek-flash"))
+	// 受控 native 空 mapping 与精确同强等级（模型名须命中 detector）。
+	native := &Account{Platform: PlatformAnthropic}
+	require.Equal(t, CompositeClaimExplicit, CompositeAccountClaimStrength(native, "claude-sonnet-4-5"))
 	// detector 不认识的模型无声明。
 	require.Equal(t, CompositeClaimNone, CompositeAccountClaimStrength(native, "unknown-alias"))
 	require.Equal(t, CompositeClaimNone, CompositeAccountClaimStrength(nil, "gpt-5"))
@@ -156,26 +181,26 @@ func TestCompositeAccountClaimStrength(t *testing.T) {
 // 通配一致性（测试 g）：同一通配映射在 claim 与既有 IsModelSupported 语义一致。
 func TestCompositeAccountClaimsModel_WildcardConsistentWithSupport(t *testing.T) {
 	account := &Account{
-		Platform: PlatformDeepseek,
+		Platform: PlatformAnthropic,
 		Credentials: map[string]any{
-			"model_mapping": map[string]any{"deepseek-v4*": "deepseek-v4"},
+			"model_mapping": map[string]any{"claude-sonnet-4*": "claude-sonnet-4"},
 		},
 	}
-	for _, model := range []string{"deepseek-v4", "deepseek-v4-flash", "deepseek-v4-pro"} {
+	for _, model := range []string{"claude-sonnet-4", "claude-sonnet-4-6", "claude-sonnet-4-5"} {
 		require.True(t, CompositeAccountClaimsModel(account, model), "model=%s", model)
 		require.True(t, account.IsModelSupported(model), "model=%s", model)
 	}
-	require.False(t, CompositeAccountClaimsModel(account, "deepseek-v3"))
+	require.False(t, CompositeAccountClaimsModel(account, "claude-sonnet-3"))
 }
 
 // 瞬态字段不参与能力判定（测试 f 的谓词面）：限流/过载中的账号能力不变。
 func TestCompositeAccountClaimsModel_IgnoresTransientState(t *testing.T) {
 	now := time.Now()
 	account := &Account{
-		Platform:         PlatformDeepseek,
+		Platform:         PlatformAnthropic,
 		RateLimitedAt:    &now,
 		RateLimitResetAt: &now,
 		OverloadUntil:    &now,
 	}
-	require.True(t, CompositeAccountClaimsModel(account, "deepseek-flash"))
+	require.True(t, CompositeAccountClaimsModel(account, "claude-sonnet-4-5"))
 }

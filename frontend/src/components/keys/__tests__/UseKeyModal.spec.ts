@@ -962,7 +962,7 @@ describe('UseKeyModal', () => {
       .toContain('%userprofile%\\.codex\\codex-models.json')
   })
 
-  it.each(['anthropic', 'gemini', 'antigravity', 'grok', 'kimi', 'zhipu', 'deepseek', 'minimax', 'opencode_go'] as const)(
+  it.each(['anthropic', 'gemini', 'antigravity', 'grok', 'opencode_go'] as const)(
     'offers Codex catalog configuration for the %s routed group',
     async (platform) => {
       const wrapper = mount(UseKeyModal, {
@@ -1188,7 +1188,7 @@ describe('UseKeyModal', () => {
       expect(configToml).toContain('[sandbox_workspace_write]\nnetwork_access = true')
     }
 
-    await wrapper.setProps({ platform: 'deepseek' })
+    await wrapper.setProps({ platform: 'opencode_go' })
     await nextTick()
     const codexTab = wrapper.findAll('button').find(
       (button) => button.text().includes('keys.useKeyModal.cliTabs.codexCli')

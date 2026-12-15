@@ -15,16 +15,12 @@ import (
 	"github.com/tidwall/gjson"
 )
 
-// 国产供应商原生 Anthropic 直通路径（api_protocol=anthropic）的 reasoning_effort 记录。
-// 回归背景：该路径此前从不提取 Claude 协议的 output_config.effort，也不做
-// thinking-enabled 兜底，导致 kimi/zhipu/deepseek 平台分组的 /v1/messages 请求
-// usage_log.reasoning_effort 恒为 NULL。
-
+// 原生 Anthropic 直通路径（api_protocol=anthropic）的 reasoning_effort 记录。
 func nativeAnthropicTestAccount() *Account {
 	return &Account{
 		ID:          702,
-		Name:        "kimi-native",
-		Platform:    PlatformKimi,
+		Name:        "ollama-native",
+		Platform:    PlatformOllamaCloud,
 		Type:        AccountTypeAPIKey,
 		Concurrency: 1,
 		Credentials: map[string]any{
@@ -37,19 +33,12 @@ func nativeAnthropicTestAccount() *Account {
 	}
 }
 
-func nativeAnthropicGLMTestAccount() *Account {
-	account := nativeAnthropicTestAccount()
-	account.Name = "zhipu-native"
-	account.Platform = PlatformZhipu
-	return account
-}
-
 func nativeAnthropicBufferedResponse() *http.Response {
 	return &http.Response{
 		StatusCode: http.StatusOK,
 		Header:     http.Header{"Content-Type": []string{"application/json"}},
 		Body: io.NopCloser(strings.NewReader(
-			`{"id":"msg_1","type":"message","role":"assistant","model":"k3",` +
+			`{"id":"msg_1","type":"message","role":"assistant","model":"gpt-oss:120b-cloud",` +
 				`"content":[{"type":"text","text":"pong"}],"stop_reason":"end_turn",` +
 				`"usage":{"input_tokens":93,"output_tokens":16}}`,
 		)),
@@ -58,7 +47,7 @@ func nativeAnthropicBufferedResponse() *http.Response {
 
 func nativeAnthropicStreamResponse() *http.Response {
 	sse := `event: message_start
-data: {"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","model":"k3","content":[],"stop_reason":null,"usage":{"input_tokens":93,"output_tokens":1}}}
+data: {"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","model":"gpt-oss:120b-cloud","content":[],"stop_reason":null,"usage":{"input_tokens":93,"output_tokens":1}}}
 
 event: content_block_start
 data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}
@@ -85,7 +74,7 @@ data: {"type":"message_stop"}
 
 func TestNativeAnthropicPassthroughRecordsOutputConfigEffort(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	body := []byte(`{"model":"k3","max_tokens":32,"stream":false,` +
+	body := []byte(`{"model":"gpt-oss:120b-cloud","max_tokens":32,"stream":false,` +
 		`"output_config":{"effort":"low"},` +
 		`"messages":[{"role":"user","content":"hi"}]}`)
 	upstream := &httpUpstreamRecorder{resp: nativeAnthropicBufferedResponse()}
@@ -99,10 +88,10 @@ func TestNativeAnthropicPassthroughRecordsOutputConfigEffort(t *testing.T) {
 	require.Equal(t, "low", *result.ReasoningEffort)
 }
 
-func TestNativeAnthropicPassthroughThinkingEnabledFallback(t *testing.T) {
+func TestNativeAnthropicPassthroughThinkingEnabledWithoutExplicitEffort(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	// 未显式传 effort，但 thinking 已启用：k3 属于 passback-required 白名单，应兜底记为 high。
-	body := []byte(`{"model":"k3","max_tokens":32,"stream":false,` +
+	// 未显式传 effort 时，通用模型不应被强行注入特定供应商的默认值。
+	body := []byte(`{"model":"gpt-oss:120b-cloud","max_tokens":32,"stream":false,` +
 		`"thinking":{"type":"enabled","budget_tokens":1024},` +
 		`"messages":[{"role":"user","content":"hi"}]}`)
 	upstream := &httpUpstreamRecorder{resp: nativeAnthropicBufferedResponse()}
@@ -112,13 +101,13 @@ func TestNativeAnthropicPassthroughThinkingEnabledFallback(t *testing.T) {
 		adaptiveProtocolTestContext("/v1/messages", body), nativeAnthropicTestAccount(), body, "", "")
 	require.NoError(t, err)
 	require.NotNil(t, result)
-	require.NotNil(t, result.ReasoningEffort)
-	require.Equal(t, "high", *result.ReasoningEffort)
+	require.Nil(t, result.ReasoningEffort)
+	require.Equal(t, "enabled", gjson.GetBytes(upstream.lastBody, "thinking.type").String())
 }
 
 func TestNativeAnthropicPassthroughStreamRecordsEffort(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	body := []byte(`{"model":"k3","max_tokens":32,"stream":true,` +
+	body := []byte(`{"model":"gpt-oss:120b-cloud","max_tokens":32,"stream":true,` +
 		`"output_config":{"effort":"max"},` +
 		`"messages":[{"role":"user","content":"hi"}]}`)
 	upstream := &httpUpstreamRecorder{resp: nativeAnthropicStreamResponse()}
@@ -135,7 +124,7 @@ func TestNativeAnthropicPassthroughStreamRecordsEffort(t *testing.T) {
 func TestNativeAnthropicPassthroughNoEffortStaysNil(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	// 既无 output_config.effort 也未启用 thinking：保持 nil，不做语义注入。
-	body := []byte(`{"model":"k3","max_tokens":32,"stream":false,` +
+	body := []byte(`{"model":"gpt-oss:120b-cloud","max_tokens":32,"stream":false,` +
 		`"messages":[{"role":"user","content":"hi"}]}`)
 	upstream := &httpUpstreamRecorder{resp: nativeAnthropicBufferedResponse()}
 	svc := &OpenAIGatewayService{cfg: rawChatCompletionsTestConfig(), httpUpstream: upstream}
@@ -147,7 +136,7 @@ func TestNativeAnthropicPassthroughNoEffortStaysNil(t *testing.T) {
 	require.Nil(t, result.ReasoningEffort)
 }
 
-func TestNativeAnthropicPassthroughNormalizesGLM53Thinking(t *testing.T) {
+func TestNativeAnthropicPassthroughRejectsRetiredGLM53Thinking(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	tests := []struct {
 		name       string
@@ -175,18 +164,21 @@ func TestNativeAnthropicPassthroughNormalizesGLM53Thinking(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			body := []byte(fmt.Sprintf(`{"model":"glm-5.3","max_tokens":32,"stream":%t,%s"messages":[{"role":"user","content":"hi"}]}`, tt.stream, tt.preference))
-			response := nativeAnthropicBufferedResponse()
-			if tt.stream {
-				response = nativeAnthropicStreamResponse()
+			// 历史转换函数仍可解析旧请求，但不得通过原生端点发送该模型。
+			normalized, changed := NormalizeGLM53AnthropicThinking(body, "glm-5.3")
+			if !changed {
+				normalized = body
 			}
-			upstream := &httpUpstreamRecorder{resp: response}
+			require.Equal(t, "enabled", gjson.GetBytes(normalized, "thinking.type").String())
+			require.Equal(t, tt.wantEffort, gjson.GetBytes(normalized, "output_config.effort").String())
+			upstream := &httpUpstreamRecorder{resp: nativeAnthropicBufferedResponse()}
 			svc := &OpenAIGatewayService{cfg: rawChatCompletionsTestConfig(), httpUpstream: upstream}
-
-			_, err := svc.ForwardAsAnthropic(context.Background(),
-				adaptiveProtocolTestContext("/v1/messages", body), nativeAnthropicGLMTestAccount(), body, "", "")
-			require.NoError(t, err)
-			require.Equal(t, "enabled", gjson.GetBytes(upstream.lastBody, "thinking.type").String())
-			require.Equal(t, tt.wantEffort, gjson.GetBytes(upstream.lastBody, "output_config.effort").String())
+			c := adaptiveProtocolTestContext("/v1/messages", body)
+			result, err := svc.ForwardAsAnthropic(context.Background(), c, nativeAnthropicTestAccount(), body, "", "")
+			require.Error(t, err)
+			require.Nil(t, result)
+			require.Equal(t, http.StatusNotFound, c.Writer.Status())
+			require.Empty(t, upstream.requests)
 		})
 	}
 }
@@ -197,8 +189,8 @@ func TestNativeAnthropicPassthroughLeavesOtherThinkingUntouched(t *testing.T) {
 		name string
 		body string
 	}{
-		{name: "glm 5.3 unspecified", body: `{"model":"glm-5.3","max_tokens":32,"stream":false,"messages":[]}`},
-		{name: "glm 5.2 disabled", body: `{"model":"glm-5.2","max_tokens":32,"stream":false,"thinking":{"type":"disabled"},"messages":[]}`},
+		{name: "gpt-oss unspecified", body: `{"model":"gpt-oss:120b-cloud","max_tokens":32,"stream":false,"messages":[]}`},
+		{name: "gpt-oss disabled", body: `{"model":"gpt-oss:120b-cloud","max_tokens":32,"stream":false,"thinking":{"type":"disabled"},"messages":[]}`},
 	}
 
 	for _, tt := range tests {
@@ -207,7 +199,7 @@ func TestNativeAnthropicPassthroughLeavesOtherThinkingUntouched(t *testing.T) {
 			upstream := &httpUpstreamRecorder{resp: nativeAnthropicBufferedResponse()}
 			svc := &OpenAIGatewayService{cfg: rawChatCompletionsTestConfig(), httpUpstream: upstream}
 			_, err := svc.ForwardAsAnthropic(context.Background(),
-				adaptiveProtocolTestContext("/v1/messages", body), nativeAnthropicGLMTestAccount(), body, "", "")
+				adaptiveProtocolTestContext("/v1/messages", body), nativeAnthropicTestAccount(), body, "", "")
 			require.NoError(t, err)
 			require.JSONEq(t, tt.body, string(upstream.lastBody))
 		})

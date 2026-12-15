@@ -18,7 +18,14 @@ const (
 // message. Other malformed payloads are left untouched for normal error paths.
 func splitOpenAIConcatenatedJSONDocuments(payload []byte) ([][]byte, bool) {
 	payload = bytes.TrimSpace(payload)
-	if len(payload) == 0 || len(payload) > maxOpenAIConcatenatedJSONBytes || json.Valid(payload) {
+	if len(payload) == 0 || len(payload) > maxOpenAIConcatenatedJSONBytes {
+		return nil, false
+	}
+	// A repair requires at least two objects with a type field. If there is
+	// no opening brace after the first closing brace, the line cannot match.
+	// Braces inside strings only cause a fallback to the full JSON check.
+	end := bytes.IndexByte(payload, '}')
+	if end < 0 || bytes.IndexByte(payload[end+1:], '{') < 0 || json.Valid(payload) {
 		return nil, false
 	}
 
@@ -81,7 +88,7 @@ func (s *openAISSEJSONDocumentScanner) Scan() bool {
 		s.current = line
 		return true
 	}
-	documents, repaired := splitOpenAIConcatenatedJSONDocuments([]byte(data))
+	documents, repaired := splitOpenAIConcatenatedJSONDocuments(streamEventBytes(data))
 	if !repaired {
 		s.current = line
 		return true

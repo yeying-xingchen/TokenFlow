@@ -185,7 +185,7 @@ func TestCompositeTargetPlatformMiddlewareRewritesNestedLiveModel(t *testing.T) 
 	require.Equal(t, http.StatusNoContent, w.Code)
 }
 
-// Scenario: 回归 —— openai OAuth 与 deepseek API Key 同时映射 gpt-6-astra 时，
+// Scenario: 回归 —— openai OAuth 与 Cline API Key 同时映射 gpt-6-astra 时，
 // 请求必须在路由层被拒绝，不能落到默认 Anthropic handler 后再按模型名猜平台。
 // 仅 API Key 的跨平台歧义保持原行为（放行且不解析平台）。
 func TestCompositeTargetPlatformMiddlewareRejectsOnlyOAuthAmbiguousOwnership(t *testing.T) {
@@ -211,7 +211,7 @@ func TestCompositeTargetPlatformMiddlewareRejectsOnlyOAuthAmbiguousOwnership(t *
 				// 不在此解析单平台。
 				return service.CompositeModelOwnership{
 					Matched:            true,
-					CandidatePlatforms: []string{service.PlatformDeepseek, service.PlatformOpenAI},
+					CandidatePlatforms: []string{service.PlatformCline, service.PlatformOpenAI},
 				}, nil
 			})
 			router := gin.New()
@@ -427,6 +427,31 @@ func TestCompositeLiveRouteDispatchesBySessionModelNotTopLevelAlias(t *testing.T
 	require.Equal(t, http.StatusNoContent, w.Code)
 }
 
+func TestCompositeGeminiTargetPlatformMiddlewareRejectsRetiredRouteBeforeFallback(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	const groupID = int64(7)
+	resolver := service.NewCompositeRouteResolver(compositeRouteRepoStub{routes: []service.CompositeModelRoute{{
+		GroupID: groupID, Enabled: true, MatchType: service.CompositeRouteMatchExact, Endpoint: service.CompositeRouteEndpointGemini,
+		PublicModel: "gemini-alias", TargetPlatform: service.PlatformGemini, UpstreamModel: "qwen3-coder",
+	}}})
+	router := gin.New()
+	router.Use(func(c *gin.Context) {
+		c.Set(string(servermiddleware.ContextKeyAPIKey), &service.APIKey{Group: &service.Group{ID: groupID, Platform: service.PlatformComposite}})
+	})
+	router.Use(compositeGeminiTargetPlatformMiddleware(resolver))
+	router.POST("/v1beta/models/*modelAction", func(c *gin.Context) {
+		t.Fatal("a retired route must not fall back to Gemini")
+	})
+	for _, model := range []string{"gemini-alias", "minimax/MiniMax-M3"} {
+		req := httptest.NewRequest(http.MethodPost, "/v1beta/models/"+model+":generateContent", strings.NewReader(`{"contents":[]}`))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		require.Equal(t, http.StatusNotFound, w.Code, w.Body.String())
+		require.Contains(t, w.Body.String(), service.CompositeRouteReasonRetired)
+	}
+}
+
 func TestCompositeGeminiTargetPlatformMiddlewareIgnoresForeignWildcardAndNarrowsAntigravityPool(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
@@ -467,7 +492,7 @@ func TestCompositeGeminiTargetPlatformMiddlewareIgnoresForeignWildcardAndNarrows
 	t.Run("foreign_wildcard_does_not_override_gemini_v1beta_default", func(t *testing.T) {
 		runCase(t, service.CompositeModelOwnership{
 			Matched:               true,
-			TargetPlatform:        service.PlatformDeepseek,
+			TargetPlatform:        service.PlatformCline,
 			RequiredClaimStrength: service.CompositeClaimWildcard,
 		}, service.PlatformGemini)
 	})

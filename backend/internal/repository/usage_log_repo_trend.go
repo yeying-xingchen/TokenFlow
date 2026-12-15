@@ -149,25 +149,21 @@ func (r *usageLogRepository) GetUserSpendingRanking(ctx context.Context, startTi
 		limit = 12
 	}
 
+	// 总数覆盖整个时间窗口；只为进入榜单的用户查资料，避免逐条日志关联用户。
 	query := `
 		WITH user_spend AS (
 			SELECT
-				u.user_id,
-				COALESCE(us.email, '') as email,
-				COALESCE(us.username, '') as username,
-				COALESCE(SUM(u.actual_cost), 0) as actual_cost,
+				user_id,
+				COALESCE(SUM(actual_cost), 0) as actual_cost,
 				COUNT(*) as requests,
-				COALESCE(SUM(u.input_tokens + u.output_tokens + u.cache_creation_tokens + u.cache_read_tokens), 0) as tokens
-			FROM usage_logs u
-			LEFT JOIN users us ON u.user_id = us.id
-			WHERE u.created_at >= $1 AND u.created_at < $2
-			GROUP BY u.user_id, us.email, us.username
+				COALESCE(SUM(input_tokens + output_tokens + cache_creation_tokens + cache_read_tokens), 0) as tokens
+			FROM usage_logs
+			WHERE created_at >= $1 AND created_at < $2
+			GROUP BY user_id
 		),
 		ranked AS (
 			SELECT
 				user_id,
-				email,
-				username,
 				actual_cost,
 				requests,
 				tokens,
@@ -179,17 +175,18 @@ func (r *usageLogRepository) GetUserSpendingRanking(ctx context.Context, startTi
 			LIMIT $3
 		)
 		SELECT
-			user_id,
-			email,
-			username,
-			actual_cost,
-			requests,
-			tokens,
-			total_actual_cost,
-			total_requests,
-			total_tokens
-		FROM ranked
-		ORDER BY actual_cost DESC, tokens DESC, user_id ASC
+			r.user_id,
+			COALESCE(us.email, '') as email,
+			COALESCE(us.username, '') as username,
+			r.actual_cost,
+			r.requests,
+			r.tokens,
+			r.total_actual_cost,
+			r.total_requests,
+			r.total_tokens
+		FROM ranked r
+		LEFT JOIN users us ON r.user_id = us.id
+		ORDER BY r.actual_cost DESC, r.tokens DESC, r.user_id ASC
 	`
 
 	rows, err := r.sql.QueryContext(ctx, query, startTime, endTime, limit)

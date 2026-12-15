@@ -18,10 +18,8 @@ import (
 const accountTestSuppressCompletionContextKey = "account_test_suppress_completion"
 
 // testCNProviderAdaptiveConnection verifies every native endpoint used by an
-// adaptive account of a provider that routes by inbound protocol. Zhipu uses
-// Chat Completions plus Anthropic; DeepSeek and Kimi additionally use their
-// native Responses endpoints. Endpoints the provider profile does not offer are
-// skipped.
+// adaptive account of a provider that routes by inbound protocol. Endpoints
+// the provider profile does not offer are skipped.
 func (s *AccountTestService) testCNProviderAdaptiveConnection(c *gin.Context, account *Account, modelID string, prompt string) error {
 	requestedModelID := strings.TrimSpace(modelID)
 	if requestedModelID == "" {
@@ -174,7 +172,7 @@ func (s *AccountTestService) testCNProviderAdaptiveResponsesConnection(c *gin.Co
 	apiURL := buildOpenAIResponsesURLForPlatform(account.Platform, baseURL)
 
 	payload := createOpenAITestPayload(testModelID, false)
-	// DeepSeek / Kimi / Ollama Cloud native Responses endpoints are stateless and
+	// These providers' native Responses endpoints are stateless and
 	// do not need the OpenAI probe's synthetic instructions.
 	delete(payload, "instructions")
 	payloadBytes, _ := json.Marshal(payload)
@@ -330,7 +328,7 @@ func cnAnthropicBaseURLMisconfigHint(baseURL string, versionAware bool) string {
 	return fmt.Sprintf(
 		"API protocol is anthropic but base_url (%s) looks like an OpenAI-compatible endpoint; "+
 			"requests would hit {base}/v1/messages and 404. Set base_url to the provider's Anthropic endpoint "+
-			"(e.g. https://open.bigmodel.cn/api/anthropic) or switch api_protocol to chat_completions/adaptive.",
+			"or switch api_protocol to chat_completions/adaptive.",
 		baseURL,
 	)
 }

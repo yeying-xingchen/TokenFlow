@@ -15,7 +15,7 @@ describe('ChannelsView web_search_emulation platform whitelist', () => {
 
   it('declares the whitelist aligned with the backend platform whitelist', () => {
     expect(source).toContain('const WEB_SEARCH_EMULATION_PLATFORMS: ReadonlySet<string> = new Set([')
-    for (const platform of ['anthropic', 'openai', 'command_code', 'opencode_go', 'minimax', 'zhipu']) {
+    for (const platform of ['anthropic', 'openai', 'command_code', 'opencode_go']) {
       expect(source).toContain(`'${platform}',`)
     }
   })

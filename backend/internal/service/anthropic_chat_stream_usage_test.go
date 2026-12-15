@@ -44,7 +44,7 @@ func TestAnthropicChatStreamAuthoritativeUsage(t *testing.T) {
 			} {
 				for _, terminal := range []string{"stop", "eof"} {
 					t.Run(adapter+"/"+options+"/"+tc.name+"/"+terminal, func(t *testing.T) {
-						sse := fmt.Sprintf("event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"k3\",\"content\":[]%s}}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}%s}\n\n", tc.start, tc.delta)
+						sse := fmt.Sprintf("event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"gpt-oss:120b-cloud\",\"content\":[]%s}}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}%s}\n\n", tc.start, tc.delta)
 						if tc.repeatDelta != "" {
 							sse += fmt.Sprintf("event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}%s}\n\n", tc.repeatDelta)
 						}
@@ -57,7 +57,7 @@ func TestAnthropicChatStreamAuthoritativeUsage(t *testing.T) {
 							Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
 							Body:       io.NopCloser(strings.NewReader(sse)),
 						}}
-						body := []byte(`{"model":"k3","messages":[{"role":"user","content":"hi"}],"stream":true` + options + "}")
+						body := []byte(`{"model":"gpt-oss:120b-cloud","messages":[{"role":"user","content":"hi"}],"stream":true` + options + "}")
 						rec := httptest.NewRecorder()
 						c, _ := gin.CreateTestContext(rec)
 						c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(string(body)))

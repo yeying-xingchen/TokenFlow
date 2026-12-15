@@ -92,6 +92,9 @@ func (g *Group) ModelAllowlistEnabled() bool {
 // 候选形式覆盖代码中已有的模型名等价规则（Gemini models/ 前缀、
 // Antigravity/Claude -thinking 宽容规则、OpenAI 推理后缀），不做模糊匹配。
 func (a GroupModelAllowlist) Allows(model string) bool {
+	if domain.IsRetiredModel(model) {
+		return false
+	}
 	if !a.Enabled {
 		return true
 	}
@@ -168,6 +171,9 @@ func groupModelAllowlistCandidates(model string) []string {
 // 交集不会被枚举为模型 ID，列表可能省略仍可请求的模型。
 func (a GroupModelAllowlist) FilterForListing(source []string) []string {
 	if !a.Enabled {
+		if slices.ContainsFunc(source, domain.IsRetiredModel) {
+			return slices.DeleteFunc(slices.Clone(source), domain.IsRetiredModel)
+		}
 		return source
 	}
 	if len(a.Models) == 0 {
@@ -190,6 +196,9 @@ func (a GroupModelAllowlist) FilterForListing(source []string) []string {
 	seen := make(map[string]struct{}, len(a.Models)+len(patterns))
 	filtered := make([]string, 0, len(patterns))
 	add := func(model string) {
+		if domain.IsRetiredModel(model) {
+			return
+		}
 		key := strings.ToLower(model)
 		if _, ok := seen[key]; ok {
 			return

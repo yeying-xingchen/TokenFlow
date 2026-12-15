@@ -59,7 +59,7 @@ func TestNativeAnthropicCacheCreationRouteBillingBoundary(t *testing.T) {
 						if test.snapshots[0] != `{}` {
 							startUsage = strings.TrimSuffix(startUsage, "}") + "," + strings.TrimPrefix(test.snapshots[0], "{")
 						}
-						message := `{"id":"msg_cache","type":"message","role":"assistant","model":"k3","content":[],"usage":` + startUsage + `}`
+						message := `{"id":"msg_cache","type":"message","role":"assistant","model":"gpt-oss:120b-cloud","content":[],"usage":` + startUsage + `}`
 						payload := "event: message_start\ndata: {\"type\":\"message_start\",\"message\":" + message + "}\n\n"
 						for _, snapshot := range test.snapshots {
 							for range 2 {
@@ -82,11 +82,11 @@ func TestNativeAnthropicCacheCreationRouteBillingBoundary(t *testing.T) {
 							Body:       io.NopCloser(strings.NewReader(payload)),
 						}}
 						svc := &OpenAIGatewayService{cfg: rawChatCompletionsTestConfig(), httpUpstream: upstream}
-						body := []byte(fmt.Sprintf(`{"model":"k3","max_tokens":32,"messages":[{"role":"user","content":"hi"}],"stream":%t}`, stream))
+						body := []byte(fmt.Sprintf(`{"model":"gpt-oss:120b-cloud","max_tokens":32,"messages":[{"role":"user","content":"hi"}],"stream":%t}`, stream))
 						path := "/v1/messages"
 						if route == "responses" {
 							path = "/v1/responses"
-							body = []byte(fmt.Sprintf(`{"model":"k3","input":"hi","stream":%t}`, stream))
+							body = []byte(fmt.Sprintf(`{"model":"gpt-oss:120b-cloud","input":"hi","stream":%t}`, stream))
 						} else if route == "chat" {
 							path = "/v1/chat/completions"
 						}
@@ -188,7 +188,7 @@ func assertNativeCacheRecordUsageWithSettings(t *testing.T, result *OpenAIForwar
 	svc := newOpenAIRecordUsageServiceWithBillingRepoForTest(usageRepo, billingRepo, &openAIRecordUsageUserRepoStub{}, &openAIRecordUsageSubRepoStub{}, nil)
 	svc.settingService = settings
 	svc.billingService = newTestBillingServiceWithPrices(map[string]*ModelPricing{
-		"kimi-k3": {
+		"gpt-oss:120b-cloud": {
 			InputPricePerToken: 0.001, OutputPricePerToken: 0.002, CacheReadPricePerToken: 0.0001,
 			CacheCreationPricePerToken: 0.002, SupportsCacheBreakdown: true,
 			CacheCreation5mPrice: 0.002, CacheCreation1hPrice: 0.004,
@@ -197,7 +197,7 @@ func assertNativeCacheRecordUsageWithSettings(t *testing.T, result *OpenAIForwar
 	channel := &Channel{ID: 1, Status: StatusActive, AccountStatsPricingRules: []AccountStatsPricingRule{{
 		AccountIDs: []int64{account.ID},
 		Pricing: []ChannelModelPricing{{
-			Platform: account.Platform, Models: []string{"k3"}, BillingMode: BillingModeToken,
+			Platform: account.Platform, Models: []string{"gpt-oss:120b-cloud"}, BillingMode: BillingModeToken,
 			InputPrice: float64Ptr(0.01), OutputPrice: float64Ptr(0.02), CacheReadPrice: float64Ptr(0.001),
 			CacheWritePrice: float64Ptr(0.02), CacheWrite1hPrice: float64Ptr(0.04),
 		}},

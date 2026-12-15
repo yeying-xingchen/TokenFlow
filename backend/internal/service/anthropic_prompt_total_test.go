@@ -263,7 +263,7 @@ func TestAnthropicPromptTotalForwardBoundary(t *testing.T) {
 					if nativeResult != nil {
 						require.Equal(t, wantInput+50, nativeResult.Usage.InputTokens)
 						billingResult := *nativeResult
-						billingResult.Model, billingResult.BillingModel, billingResult.UpstreamModel = "k3", "kimi-k3", "k3"
+						billingResult.Model, billingResult.BillingModel, billingResult.UpstreamModel = "gpt-oss:120b-cloud", "gpt-oss:120b-cloud", "gpt-oss:120b-cloud"
 						assertNativeCacheRecordUsage(t, &billingResult, nativeAnthropicTestAccount(), wantInput, 0.16)
 						result = &ForwardResult{Usage: ClaudeUsage{InputTokens: nativeResult.Usage.InputTokens - nativeResult.Usage.CacheCreationInputTokens, OutputTokens: nativeResult.Usage.OutputTokens, CacheCreationInputTokens: nativeResult.Usage.CacheCreationInputTokens, CacheCreation5mTokens: nativeResult.Usage.CacheCreation5mTokens, CacheCreation1hTokens: nativeResult.Usage.CacheCreation1hTokens}}
 					}
@@ -339,7 +339,7 @@ func TestAnthropicPromptTotalBufferedMessages(t *testing.T) {
 					result, err = (&OpenAIGatewayService{cfg: &config.Config{}}).handleNativeAnthropicBufferedResponse(context.Background(), response, ctx, account, "claude-sonnet-4", "claude-sonnet-4", "claude-sonnet-4", nil, time.Now())
 					require.NoError(t, err)
 					require.Equal(t, wantInput+50, result.Usage.InputTokens)
-					result.Model, result.BillingModel, result.UpstreamModel = "k3", "kimi-k3", "k3"
+					result.Model, result.BillingModel, result.UpstreamModel = "gpt-oss:120b-cloud", "gpt-oss:120b-cloud", "gpt-oss:120b-cloud"
 					assertNativeCacheRecordUsage(t, result, nativeAnthropicTestAccount(), wantInput, 0.16)
 					usage = parseClaudeUsageFromResponseBody([]byte(body))
 				}

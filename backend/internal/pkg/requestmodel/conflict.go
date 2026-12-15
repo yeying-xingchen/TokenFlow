@@ -65,12 +65,28 @@ func LooksLikeJSON(body []byte) bool {
 // 本身拒绝这种深度），其后的同层成员仍继续检查。扫描在首个顶层值结束时停止，
 // 与 gjson 读取的范围一致（其后的内容 encoding/json 会拒绝）。
 func ConflictingField(contentType string, body []byte) (string, bool) {
+	return inspectFields(contentType, body, nil)
+}
+
+// InspectGatewayFields extracts the model while checking for duplicates, so
+// ordinary requests do not need a second scan of the chat history. The model
+// is meaningful only when no duplicate was found. Multipart and live requests
+// use the same field precedence as FromBodyForRoute.
+func InspectGatewayFields(route, contentType string, body []byte) (field string, conflict bool, model string) {
+	field, conflict = inspectFields(contentType, body, &model)
+	if !conflict && (IsLiveRequestRoute(route) || isMultipartContentType(contentType)) {
+		model = FromBodyForRoute(route, contentType, body)
+	}
+	return field, conflict, model
+}
+
+func inspectFields(contentType string, body []byte, model *string) (string, bool) {
 	// 两种解读都要检查：JSON handler 不看请求头，按 JSON 读首个值；multipart
 	// handler 按 boundary 解析，并跳过首个 boundary 之前的前导内容（RFC 2046
 	// preamble），前导内容可以是任意 JSON。
 	looksJSON := LooksLikeJSON(TrimUTF8BOM(body))
 	if looksJSON {
-		if field, conflict := scanDuplicateMember(TrimUTF8BOM(body)); conflict {
+		if field, conflict := scanDuplicateMemberWithModel(TrimUTF8BOM(body), model); conflict {
 			return field, true
 		}
 	}
@@ -122,12 +138,18 @@ type duplicateScanner struct {
 }
 
 func scanDuplicateMember(body []byte) (string, bool) {
+	return scanDuplicateMemberWithModel(body, nil)
+}
+
+func scanDuplicateMemberWithModel(body []byte, model *string) (string, bool) {
 	s := duplicateScanner{body: body}
 	s.hash.SetSeed(conflictHashSeed)
+	readModel := false
 	overflow := 0 // 超过 maxConflictDepth 后未闭合的括号数
 	for i := 0; i < len(body); {
 		switch c := body[i]; c {
 		case '{', '[':
+			readModel = false
 			if overflow > 0 || len(s.stack) >= maxConflictDepth {
 				overflow++
 			} else {
@@ -148,6 +170,7 @@ func scanDuplicateMember(body []byte) (string, bool) {
 			}
 			i++
 		case ',':
+			readModel = false
 			if n := len(s.stack); overflow == 0 && n > 0 {
 				if top := &s.stack[n-1]; top.object {
 					top.wantKey = true
@@ -165,6 +188,10 @@ func scanDuplicateMember(body []byte) (string, bool) {
 				if s.repeated(top) {
 					return s.path(), true
 				}
+				readModel = model != nil && n == 1 && string(s.runes) == "model"
+			} else if readModel && end < len(body) {
+				*model = strings.TrimSpace(string(appendMemberName(nil, body[i+1:end], escaped, false)))
+				readModel = false
 			}
 			i = end + 1
 		default:

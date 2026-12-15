@@ -122,6 +122,8 @@ const (
 	FieldAllowMessagesDispatch = "allow_messages_dispatch"
 	// FieldAllowLive holds the string denoting the allow_live field in the database.
 	FieldAllowLive = "allow_live"
+	// FieldCodexTicketEnabled holds the string denoting the codex_ticket_enabled field in the database.
+	FieldCodexTicketEnabled = "codex_ticket_enabled"
 	// FieldForceOpenaiFast holds the string denoting the force_openai_fast field in the database.
 	FieldForceOpenaiFast = "force_openai_fast"
 	// FieldForceOpenaiUltrafast holds the string denoting the force_openai_ultrafast field in the database.
@@ -282,6 +284,7 @@ var Columns = []string{
 	FieldSortOrder,
 	FieldAllowMessagesDispatch,
 	FieldAllowLive,
+	FieldCodexTicketEnabled,
 	FieldForceOpenaiFast,
 	FieldForceOpenaiUltrafast,
 	FieldFreeOpenaiFast,
@@ -411,6 +414,8 @@ var (
 	DefaultAllowMessagesDispatch bool
 	// DefaultAllowLive holds the default value on creation for the "allow_live" field.
 	DefaultAllowLive bool
+	// DefaultCodexTicketEnabled holds the default value on creation for the "codex_ticket_enabled" field.
+	DefaultCodexTicketEnabled bool
 	// DefaultForceOpenaiFast holds the default value on creation for the "force_openai_fast" field.
 	DefaultForceOpenaiFast bool
 	// DefaultForceOpenaiUltrafast holds the default value on creation for the "force_openai_ultrafast" field.
@@ -697,6 +702,11 @@ func ByAllowMessagesDispatch(opts ...sql.OrderTermOption) OrderOption {
 // ByAllowLive orders the results by the allow_live field.
 func ByAllowLive(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldAllowLive, opts...).ToFunc()
+}
+
+// ByCodexTicketEnabled orders the results by the codex_ticket_enabled field.
+func ByCodexTicketEnabled(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldCodexTicketEnabled, opts...).ToFunc()
 }
 
 // ByForceOpenaiFast orders the results by the force_openai_fast field.

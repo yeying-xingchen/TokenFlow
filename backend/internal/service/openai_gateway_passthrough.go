@@ -2319,15 +2319,32 @@ func (s *OpenAIGatewayService) handleStreamingResponsePassthrough(
 		flushPending = false
 	}
 	defer flushPendingOutput()
+	// Preserve one Write per line (including the blank separator) and its
+	// disconnect semantics. Do not retain oversized image payloads as scratch.
+	var lineBuf []byte
+	writeLine := func(line string) error {
+		buf := lineBuf
+		if cap(buf) < len(line)+1 {
+			buf = make([]byte, max(len(line)+1, 2*cap(buf)))
+			if len(buf) <= 4096 {
+				lineBuf = buf
+			}
+		}
+		buf = buf[:len(line)+1]
+		copy(buf, line)
+		buf[len(line)] = '\n'
+		_, err := w.Write(buf)
+		return err
+	}
 	writePendingLines := func() bool {
 		for _, pending := range pendingLines {
-			if _, err := fmt.Fprintln(w, pending); err != nil {
+			if err := writeLine(pending); err != nil {
 				clientDisconnected = true
 				logger.LegacyPrintf("service.openai_gateway", "[OpenAI passthrough] Client disconnected during streaming, continue draining upstream for usage: account=%d", account.ID)
 				return false
 			}
 		}
-		pendingLines = pendingLines[:0]
+		pendingLines = nil
 		return true
 	}
 	ensureResponseFailedTerminal := func() {
@@ -2380,6 +2397,7 @@ func (s *OpenAIGatewayService) handleStreamingResponsePassthrough(
 		}
 	}
 
+	restoreToolNames := len(codexToolNameReverseFromContext(c)) > 0 || len(codexToolNameReverseForKey(c, codexToolNameSessionKey)) > 0
 	for documentScanner.Scan() {
 		line := documentScanner.Text()
 		if eventType, ok := extractOpenAISSEEventLine(line); ok {
@@ -2392,13 +2410,16 @@ func (s *OpenAIGatewayService) handleStreamingResponsePassthrough(
 		if data, ok := extractOpenAISSEDataLine(line); ok {
 			dataBytes := []byte(data)
 			trimmedData := strings.TrimSpace(data)
-			rawEventType := effectiveOpenAISSEEventType(dataBytes, pendingSSEEventType)
-			observer.ObserveOpenAI(dataBytes, rawEventType)
-			if needModelReplace {
-				line = s.replaceModelInSSELine(line, mappedModel, originalModel)
-				if replacedData, replaced := extractOpenAISSEDataLine(line); replaced {
-					dataBytes = []byte(replacedData)
-					trimmedData = strings.TrimSpace(replacedData)
+			payloadType, eventType := openAISSELineTypes(data, pendingSSEEventType)
+			if openAISSEMayHaveModel(data) {
+				observer.ObserveOpenAI(dataBytes, eventType)
+				if needModelReplace {
+					if updated := s.replaceModelInSSELine(line, mappedModel, originalModel); updated != line {
+						line = updated
+						data, _ = extractOpenAISSEDataLine(line)
+						dataBytes = []byte(data)
+						trimmedData = strings.TrimSpace(data)
+					}
 				}
 			}
 			if normalizedData, normalized := normalizeOpenAIResponsesFunctionCallArguments(dataBytes); normalized {
@@ -2406,7 +2427,7 @@ func (s *OpenAIGatewayService) handleStreamingResponsePassthrough(
 				trimmedData = strings.TrimSpace(string(normalizedData))
 				line = "data: " + string(normalizedData)
 			}
-			if normalizedData, normalized := normalizeCompletedImageGenerationStatus(dataBytes); normalized {
+			if normalizedData, normalized := normalizeOpenAISSEImageStatus(dataBytes, payloadType); normalized {
 				dataBytes = normalizedData
 				trimmedData = strings.TrimSpace(string(normalizedData))
 				line = "data: " + string(normalizedData)
@@ -2416,16 +2437,20 @@ func (s *OpenAIGatewayService) handleStreamingResponsePassthrough(
 				if restoreErr != nil {
 					return resultWithUsage(), fmt.Errorf("restore OpenAI passthrough namespace response: %w", restoreErr)
 				}
-				restoredData = restoreCodexToolNamesFromSSEContext(c, restoredData, rawEventType)
+				if restoreToolNames {
+					restoredData = restoreCodexToolNamesFromSSEContext(c, restoredData, eventType)
+				}
 				restoredData = restoreOpenAIResponsesInstructionsEchoInEvent(c, restoredData)
 				if !bytes.Equal(restoredData, dataBytes) {
 					dataBytes = restoredData
 					trimmedData = strings.TrimSpace(string(restoredData))
 					line = "data: " + string(restoredData)
+					payloadType, eventType = openAISSELineTypes(trimmedData, eventType)
 				}
 			}
-			eventType := effectiveOpenAISSEEventType(dataBytes, rawEventType)
-			createdAtTracker.Observe(dataBytes, eventType)
+			if createdAtTracker.createdAt == 0 {
+				createdAtTracker.Observe(dataBytes, eventType)
+			}
 			if codexFailureTerminal && sawBareError && !sawResponseFailed && eventType != "response.failed" {
 				suppressCurrentEvent = true
 			}
@@ -2533,7 +2558,7 @@ func (s *OpenAIGatewayService) handleStreamingResponsePassthrough(
 			if responseID == "" {
 				responseID = extractOpenAIResponseIDFromJSONBytes(dataBytes)
 			}
-			imageCounter.AddSSEData(dataBytes)
+			observeOpenAISSEImages(imageCounter, dataBytes, payloadType)
 			if sanitizedData, sanitized := sanitizeOpenAIResponseFailedEventForClient(
 				dataBytes,
 				eventType,
@@ -2543,7 +2568,7 @@ func (s *OpenAIGatewayService) handleStreamingResponsePassthrough(
 				trimmedData = strings.TrimSpace(string(sanitizedData))
 				line = "data: " + string(sanitizedData)
 			}
-			lineStartsClientOutput = forceFlushFailedEvent || openAIStreamDataStartsClientOutput(trimmedData, eventType)
+			lineStartsClientOutput = !clientOutputStarted && (forceFlushFailedEvent || openAIStreamDataStartsClientOutput(trimmedData, eventType))
 			if lineStartsClientOutput && trimmedData != "[DONE]" && !openAIStreamEventTypeIsTerminal(eventType) {
 				semanticOutputSeen = true
 			}
@@ -2586,7 +2611,7 @@ func (s *OpenAIGatewayService) handleStreamingResponsePassthrough(
 					continue
 				}
 			}
-			if _, err := fmt.Fprintln(w, line); err != nil {
+			if err := writeLine(line); err != nil {
 				clientDisconnected = true
 				logger.LegacyPrintf("service.openai_gateway", "[OpenAI passthrough] Client disconnected during streaming, continue draining upstream for usage: account=%d", account.ID)
 			} else {

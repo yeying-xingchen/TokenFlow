@@ -1,9 +1,8 @@
 package service
 
 import (
-	"bytes"
 	"context"
-	"io"
+	"errors"
 	"net/http"
 	"testing"
 
@@ -133,48 +132,19 @@ func TestNormalizeDeepSeekResponsesRequestBodyAliasesInputImageURL(t *testing.T)
 	})
 }
 
-func TestForwardResponses_OpenAIMappedDeepSeekAliasesInputImageURL(t *testing.T) {
+func TestForwardResponses_RejectsRetiredImageRequestsBeforeUpload(t *testing.T) {
 	body := deepSeekUserImageBody(`{"type":"input_image","image_url":"` + deepSeekInputImageDataURI + `"}`)
-	c := newDeepSeekChatFallbackContext(t, body)
-	upstream := &httpUpstreamRecorder{resp: &http.Response{
-		StatusCode: http.StatusOK,
-		Header:     http.Header{"Content-Type": []string{"application/json"}},
-		Body: io.NopCloser(bytes.NewReader([]byte(
-			`{"id":"resp_ds_img","object":"response","model":"deepseek-flash","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}],"usage":{"input_tokens":5,"output_tokens":2,"total_tokens":7}}`,
-		))),
-	}}
-	svc := &OpenAIGatewayService{
-		cfg:          deepSeekChatFallbackTestConfig(),
-		httpUpstream: upstream,
+	for _, account := range []*Account{openaiMappedDeepSeekResponsesImageAccount(), deepSeekNativeResponsesImageAccount()} {
+		t.Run(account.Platform, func(t *testing.T) {
+			c := newDeepSeekChatFallbackContext(t, body)
+			upstream := &httpUpstreamRecorder{err: errors.New("must not reach upstream")}
+			svc := &OpenAIGatewayService{cfg: deepSeekChatFallbackTestConfig(), httpUpstream: upstream}
+			result, err := svc.Forward(context.Background(), c, account, body)
+			require.Error(t, err)
+			require.Nil(t, result)
+			require.Equal(t, http.StatusNotFound, c.Writer.Status())
+			require.Empty(t, upstream.requests)
+			require.Nil(t, upstream.lastBody)
+		})
 	}
-
-	result, err := svc.Forward(context.Background(), c, openaiMappedDeepSeekResponsesImageAccount(), body)
-	require.NoError(t, err)
-	require.NotNil(t, result)
-	require.Contains(t, upstream.lastReq.URL.String(), "/responses")
-	require.Equal(t, deepSeekInputImageDataURI, gjson.GetBytes(upstream.lastBody, "input.0.content.1.image_url").String())
-	require.False(t, gjson.GetBytes(upstream.lastBody, "input.0.content.1.url").Exists())
-}
-
-func TestForwardResponses_NativeDeepSeekAliasesInputImageURL(t *testing.T) {
-	body := deepSeekUserImageBody(`{"type":"input_image","image_url":"` + deepSeekInputImageDataURI + `"}`)
-	c := newDeepSeekChatFallbackContext(t, body)
-	upstream := &httpUpstreamRecorder{resp: &http.Response{
-		StatusCode: http.StatusOK,
-		Header:     http.Header{"Content-Type": []string{"application/json"}},
-		Body: io.NopCloser(bytes.NewReader([]byte(
-			`{"id":"resp_ds_img","object":"response","model":"deepseek-flash","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}],"usage":{"input_tokens":5,"output_tokens":2,"total_tokens":7}}`,
-		))),
-	}}
-	svc := &OpenAIGatewayService{
-		cfg:          deepSeekChatFallbackTestConfig(),
-		httpUpstream: upstream,
-	}
-
-	result, err := svc.Forward(context.Background(), c, deepSeekNativeResponsesImageAccount(), body)
-	require.NoError(t, err)
-	require.NotNil(t, result)
-	require.Equal(t, "https://api.deepseek.com/responses", upstream.lastReq.URL.String())
-	require.Equal(t, deepSeekInputImageDataURI, gjson.GetBytes(upstream.lastBody, "input.0.content.1.image_url").String())
-	require.False(t, gjson.GetBytes(upstream.lastBody, "input.0.content.1.url").Exists())
 }

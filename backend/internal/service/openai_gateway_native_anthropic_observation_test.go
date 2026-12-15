@@ -77,16 +77,16 @@ func TestNativeAnthropicResponseObservationReachesUsage(t *testing.T) {
 		wantModel  string
 		wantSpeed  string
 	}{
-		{name: "buffered matching", model: " k3 ", speed: "standard", wantModel: "k3", wantSpeed: "standard"},
-		{name: "buffered mismatch", model: "reported-k3", speed: "fast", wantModel: "reported-k3", wantSpeed: "fast"},
+		{name: "buffered matching", model: " gpt-oss:120b-cloud ", speed: "standard", wantModel: "gpt-oss:120b-cloud", wantSpeed: "standard"},
+		{name: "buffered mismatch", model: "reported-gpt-oss:120b-cloud", speed: "fast", wantModel: "reported-gpt-oss:120b-cloud", wantSpeed: "fast"},
 		{name: "buffered undeclared", speed: "fast"},
-		{name: "stream matching", stream: true, model: "k3", speed: "standard", wantModel: "k3", wantSpeed: "standard"},
-		{name: "stream mismatch", stream: true, model: "reported-k3", speed: "fast", wantModel: "reported-k3", wantSpeed: "fast"},
+		{name: "stream matching", stream: true, model: "gpt-oss:120b-cloud", speed: "standard", wantModel: "gpt-oss:120b-cloud", wantSpeed: "standard"},
+		{name: "stream mismatch", stream: true, model: "reported-gpt-oss:120b-cloud", speed: "fast", wantModel: "reported-gpt-oss:120b-cloud", wantSpeed: "fast"},
 		{name: "stream undeclared", stream: true, speed: "fast"},
-		{name: "stream conflicting declarations", stream: true, model: "reported-k3", speed: "fast", conflict: true, wantModel: "reported-k3"},
-		{name: "stream truncated", stream: true, model: "reported-k3", speed: "standard", partial: true, wantModel: "reported-k3", wantSpeed: "standard"},
-		{name: "stream read error", stream: true, model: "reported-k3", speed: "standard", partial: true, readError: true, wantModel: "reported-k3", wantSpeed: "standard"},
-		{name: "client disconnected", stream: true, model: "reported-k3", speed: "fast", disconnect: true, wantModel: "reported-k3", wantSpeed: "fast"},
+		{name: "stream conflicting declarations", stream: true, model: "reported-gpt-oss:120b-cloud", speed: "fast", conflict: true, wantModel: "reported-gpt-oss:120b-cloud"},
+		{name: "stream truncated", stream: true, model: "reported-gpt-oss:120b-cloud", speed: "standard", partial: true, wantModel: "reported-gpt-oss:120b-cloud", wantSpeed: "standard"},
+		{name: "stream read error", stream: true, model: "reported-gpt-oss:120b-cloud", speed: "standard", partial: true, readError: true, wantModel: "reported-gpt-oss:120b-cloud", wantSpeed: "standard"},
+		{name: "client disconnected", stream: true, model: "reported-gpt-oss:120b-cloud", speed: "fast", disconnect: true, wantModel: "reported-gpt-oss:120b-cloud", wantSpeed: "fast"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			resp, wire := nativeObservationResponse(t, tt.stream, tt.model, tt.speed, tt.conflict, tt.partial, tt.readError)
@@ -106,17 +106,17 @@ func TestNativeAnthropicResponseObservationReachesUsage(t *testing.T) {
 			// A previous attempt must not leak its declaration into an undeclared response.
 			beginUpstreamResponseModelObservation(c).Observe("stale-model", false)
 			account := nativeAnthropicTestAccount()
-			result, err := svc.ForwardAsAnthropic(context.Background(), c, account, body, "", "k3")
+			result, err := svc.ForwardAsAnthropic(context.Background(), c, account, body, "", "gpt-oss:120b-cloud")
 			if tt.partial {
 				require.Error(t, err)
 			} else {
 				require.NoError(t, err)
 			}
 			require.NotNil(t, result)
-			require.Equal(t, "k3", gjson.GetBytes(upstream.lastBody, "model").String())
+			require.Equal(t, "gpt-oss:120b-cloud", gjson.GetBytes(upstream.lastBody, "model").String())
 			require.Equal(t, "client-model", result.Model)
-			require.Equal(t, "k3", result.BillingModel)
-			require.Equal(t, "k3", result.UpstreamModel)
+			require.Equal(t, "gpt-oss:120b-cloud", result.BillingModel)
+			require.Equal(t, "gpt-oss:120b-cloud", result.UpstreamModel)
 			require.Equal(t, 20, result.Usage.InputTokens)
 			wantOutput := 10
 			if tt.partial {
@@ -138,7 +138,7 @@ func TestNativeAnthropicResponseObservationReachesUsage(t *testing.T) {
 			}))
 			require.NotNil(t, usageRepo.lastLog)
 			log := usageRepo.lastLog
-			require.Equal(t, "k3", *log.UpstreamModel)
+			require.Equal(t, "gpt-oss:120b-cloud", *log.UpstreamModel)
 			if tt.wantModel == "" {
 				require.Nil(t, log.UpstreamResponseModel)
 				require.Nil(t, log.UpstreamModelMismatch)
@@ -146,7 +146,7 @@ func TestNativeAnthropicResponseObservationReachesUsage(t *testing.T) {
 				require.NotNil(t, log.UpstreamResponseModel)
 				require.Equal(t, tt.wantModel, *log.UpstreamResponseModel)
 				require.NotNil(t, log.UpstreamModelMismatch)
-				require.Equal(t, tt.wantModel != "k3", *log.UpstreamModelMismatch)
+				require.Equal(t, tt.wantModel != "gpt-oss:120b-cloud", *log.UpstreamModelMismatch)
 			}
 			require.Equal(t, tt.wantModel, result.UpstreamResponseModel)
 			require.Equal(t, tt.conflict, result.UpstreamResponseModelConflict)

@@ -223,7 +223,7 @@ func TestHTTPUpstreamDoAppliesGrokCLIIdentityBeforeOAuthRoundTrip(t *testing.T) 
 					}, nil
 				})},
 				proxyKey:     proxyKey,
-				poolKey:      buildPoolKey(settings, protocolMode),
+				settings:     settings,
 				protocolMode: protocolMode,
 			}
 
@@ -293,7 +293,7 @@ func TestHTTPUpstreamDoFallsBackToOfficialGrokAPIOnCLIAccessDenied(t *testing.T)
 			}, nil
 		})},
 		proxyKey:     proxyKey,
-		poolKey:      buildPoolKey(settings, protocolMode),
+		settings:     settings,
 		protocolMode: protocolMode,
 	}
 

@@ -34,7 +34,7 @@ func openCodeMappedTestAccount() *Account {
 			"model_mapping": map[string]any{
 				"opencode/muse-spark-1.3-contributior-free": "muse-spark-1.3-contributior-free",
 				"opencode/claude-sonnet-4":                  "claude-sonnet-4",
-				"opencode/glm-5.3":                          "glm-5.3",
+				"opencode/omen-alpha":                       "omen-alpha",
 			},
 		},
 	}
@@ -74,17 +74,17 @@ func TestOpenCodeGatewayAppliesMappedModelOnAllIngresses(t *testing.T) {
 			},
 		},
 		{
-			name:         "chat completions glm",
+			name:         "chat completions omen",
 			path:         "/v1/chat/completions",
-			body:         `{"model":"opencode/glm-5.3","stream":false,"messages":[{"role":"user","content":"hi"}]}`,
+			body:         `{"model":"opencode/omen-alpha","stream":false,"messages":[{"role":"user","content":"hi"}]}`,
 			wantURL:      "https://opencode.ai/zen/v1/chat/completions",
-			wantModel:    "glm-5.3",
-			wantNotModel: "opencode/glm-5.3",
+			wantModel:    "omen-alpha",
+			wantNotModel: "opencode/omen-alpha",
 			upstream: &http.Response{
 				StatusCode: http.StatusOK,
 				Header:     http.Header{"Content-Type": []string{"application/json"}, "x-request-id": []string{"rid-oc-cc"}},
 				Body: io.NopCloser(strings.NewReader(
-					`{"id":"chatcmpl_oc","object":"chat.completion","model":"glm-5.3","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":2,"completion_tokens":1,"total_tokens":3}}`,
+					`{"id":"chatcmpl_oc","object":"chat.completion","model":"omen-alpha","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":2,"completion_tokens":1,"total_tokens":3}}`,
 				)),
 			},
 			forward: func(svc *OpenAIGatewayService, c *gin.Context, account *Account, body []byte) error {

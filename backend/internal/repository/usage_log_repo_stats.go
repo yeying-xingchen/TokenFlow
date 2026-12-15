@@ -470,17 +470,29 @@ func (r *usageLogRepository) GetGeminiUsageTotalsBatch(ctx context.Context, acco
 		return result, nil
 	}
 
+	// 按账号和模型类别聚合，避免每条日志为六个指标重复分类。每个账号每类至多一行，
+	// 外层 MAX 只将两类转回同一行，不增加预检的返回行数。
 	query := `
+		WITH class_usage AS (
+			SELECT
+				account_id,
+				LOWER(COALESCE(model, '')) LIKE ANY (ARRAY['%flash%', '%lite%']) AS is_flash,
+				COUNT(*) AS requests,
+				SUM(input_tokens + output_tokens + cache_creation_tokens + cache_read_tokens) AS tokens,
+				SUM(COALESCE(account_stats_cost, total_cost) * COALESCE(account_rate_multiplier, 1)) AS cost
+			FROM usage_logs
+			WHERE account_id = ANY($1) AND created_at >= $2 AND created_at < $3
+			GROUP BY account_id, is_flash
+		)
 		SELECT
 			account_id,
-			COALESCE(SUM(CASE WHEN LOWER(COALESCE(model, '')) LIKE '%flash%' OR LOWER(COALESCE(model, '')) LIKE '%lite%' THEN 1 ELSE 0 END), 0) AS flash_requests,
-			COALESCE(SUM(CASE WHEN LOWER(COALESCE(model, '')) LIKE '%flash%' OR LOWER(COALESCE(model, '')) LIKE '%lite%' THEN 0 ELSE 1 END), 0) AS pro_requests,
-			COALESCE(SUM(CASE WHEN LOWER(COALESCE(model, '')) LIKE '%flash%' OR LOWER(COALESCE(model, '')) LIKE '%lite%' THEN (input_tokens + output_tokens + cache_creation_tokens + cache_read_tokens) ELSE 0 END), 0) AS flash_tokens,
-			COALESCE(SUM(CASE WHEN LOWER(COALESCE(model, '')) LIKE '%flash%' OR LOWER(COALESCE(model, '')) LIKE '%lite%' THEN 0 ELSE (input_tokens + output_tokens + cache_creation_tokens + cache_read_tokens) END), 0) AS pro_tokens,
-			COALESCE(SUM(CASE WHEN LOWER(COALESCE(model, '')) LIKE '%flash%' OR LOWER(COALESCE(model, '')) LIKE '%lite%' THEN COALESCE(account_stats_cost, total_cost) * COALESCE(account_rate_multiplier, 1) ELSE 0 END), 0) AS flash_cost,
-			COALESCE(SUM(CASE WHEN LOWER(COALESCE(model, '')) LIKE '%flash%' OR LOWER(COALESCE(model, '')) LIKE '%lite%' THEN 0 ELSE COALESCE(account_stats_cost, total_cost) * COALESCE(account_rate_multiplier, 1) END), 0) AS pro_cost
-		FROM usage_logs
-		WHERE account_id = ANY($1) AND created_at >= $2 AND created_at < $3
+			COALESCE(MAX(requests) FILTER (WHERE is_flash), 0) AS flash_requests,
+			COALESCE(MAX(requests) FILTER (WHERE NOT is_flash), 0) AS pro_requests,
+			COALESCE(MAX(tokens) FILTER (WHERE is_flash), 0) AS flash_tokens,
+			COALESCE(MAX(tokens) FILTER (WHERE NOT is_flash), 0) AS pro_tokens,
+			COALESCE(MAX(cost) FILTER (WHERE is_flash), 0) AS flash_cost,
+			COALESCE(MAX(cost) FILTER (WHERE NOT is_flash), 0) AS pro_cost
+		FROM class_usage
 		GROUP BY account_id
 	`
 	rows, err := r.sql.QueryContext(ctx, query, pq.Array(accountIDs), startTime, endTime)
@@ -770,28 +782,33 @@ func (r *usageLogRepository) GetStatsWithFilters(ctx context.Context, filters Us
 		args = append(args, *filters.EndTime)
 	}
 
+	// 先按原始路径对聚合，让 GROUPING SETS 只处理路径小计并合并规范化后同名的路径。
+	// AVG 忽略 NULL；保留时长之和及非空样本数，不能直接对各路径的均值取平均。
 	query := fmt.Sprintf(`
-		WITH scoped AS (
+		WITH path_totals AS (
 			SELECT
 				COALESCE(NULLIF(TRIM(inbound_endpoint), ''), 'unknown') AS inbound_endpoint,
 				COALESCE(NULLIF(TRIM(upstream_endpoint), ''), 'unknown') AS upstream_endpoint,
-				input_tokens,
-				output_tokens,
-				cache_creation_tokens,
-				cache_read_tokens,
-				total_cost,
-				actual_cost,
-				COALESCE(account_stats_cost, total_cost) * COALESCE(account_rate_multiplier, 1) AS account_cost,
-				duration_ms
+				COUNT(*) AS requests,
+				SUM(input_tokens) AS input_tokens,
+				SUM(output_tokens) AS output_tokens,
+				SUM(cache_creation_tokens) AS cache_creation_tokens,
+				SUM(cache_read_tokens) AS cache_read_tokens,
+				SUM(total_cost) AS total_cost,
+				SUM(actual_cost) AS actual_cost,
+				SUM(COALESCE(account_stats_cost, total_cost) * COALESCE(account_rate_multiplier, 1)) AS account_cost,
+				SUM(duration_ms) AS duration_sum,
+				COUNT(duration_ms) AS duration_count
 			FROM usage_logs
 			%s
+			GROUP BY usage_logs.inbound_endpoint, usage_logs.upstream_endpoint
 		)
 		SELECT
 			GROUPING(inbound_endpoint) AS inbound_grouped,
 			GROUPING(upstream_endpoint) AS upstream_grouped,
 			inbound_endpoint,
 			upstream_endpoint,
-			COUNT(*) AS requests,
+			COALESCE(SUM(requests), 0) AS requests,
 			COALESCE(SUM(input_tokens), 0) AS input_tokens,
 			COALESCE(SUM(output_tokens), 0) AS output_tokens,
 			COALESCE(SUM(cache_creation_tokens), 0) AS cache_creation_tokens,
@@ -799,8 +816,8 @@ func (r *usageLogRepository) GetStatsWithFilters(ctx context.Context, filters Us
 			COALESCE(SUM(total_cost), 0) AS cost,
 			COALESCE(SUM(actual_cost), 0) AS actual_cost,
 			COALESCE(SUM(account_cost), 0) AS account_cost,
-			COALESCE(AVG(duration_ms), 0) AS avg_duration_ms
-		FROM scoped
+			COALESCE(SUM(duration_sum) / NULLIF(SUM(duration_count), 0), 0) AS avg_duration_ms
+		FROM path_totals
 		GROUP BY GROUPING SETS (
 			(),
 			(inbound_endpoint),

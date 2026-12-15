@@ -12,7 +12,7 @@ import (
 // 不删除续链绑定，否则冷却结束后整条会话链被永久拒绝。永久不可用（关闭调度）仍删除。
 func TestSelectAccountByPreviousResponseIDKeepsBindingOnTransientOwnerStateInPool(t *testing.T) {
 	groupID := int64(31)
-	poolCtx := WithCompositeCandidatePlatforms(context.Background(), []string{PlatformDeepseek, PlatformKimi})
+	poolCtx := WithCompositeCandidatePlatforms(context.Background(), []string{PlatformCommandCode, PlatformOpenAI})
 	rateLimitedUntil := time.Now().Add(30 * time.Minute)
 	newSvc := func(account Account) (*OpenAIGatewayService, OpenAIWSStateStore) {
 		cache := &stubGatewayCache{}

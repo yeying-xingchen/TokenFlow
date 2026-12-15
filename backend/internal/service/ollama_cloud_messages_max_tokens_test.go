@@ -15,7 +15,7 @@ import (
 	"github.com/tidwall/gjson"
 )
 
-// Anthropic Messages 出站（三个 builder）的 Ollama Cloud DeepSeek max_tokens clamp
+// Anthropic Messages 出站（三个 builder）的 Ollama Cloud max_tokens clamp
 // 接线验证。实测背景：POST ollama.com/v1/messages（Bearer）max_tokens=256000 被上游
 // 以 "max_tokens (256000) exceeds model's maximum output tokens (65536)" 400 拒绝。
 // 用例直接调用各 builder 实际生成 *http.Request，同时检查出站 URL 与 wire body。
@@ -58,22 +58,22 @@ func messagesClampBody(model string, maxTokens int) []byte {
 		`,"stream":false,"messages":[{"role":"user","content":"hi"}]}`)
 }
 
-// TestBuildUpstreamRequest_ClampsOllamaCloudDeepSeekMaxTokens 覆盖 GatewayService
+// TestBuildUpstreamRequest_ClampsOllamaCloudMaxTokens 覆盖 GatewayService
 // .buildUpstreamRequest（Anthropic 平台原生 Messages + 共享重试路径）。
-func TestBuildUpstreamRequest_ClampsOllamaCloudDeepSeekMaxTokens(t *testing.T) {
+func TestBuildUpstreamRequest_ClampsOllamaCloudMaxTokens(t *testing.T) {
 	svc := &GatewayService{cfg: messagesClampTestConfig()}
 	c := newMessagesClampTestContext(t)
 
-	body := messagesClampBody("deepseek-v4-flash", 256000)
+	body := messagesClampBody("gpt-oss:120b-cloud", 256000)
 	account := messagesClampOllamaAccount(401, PlatformAnthropic)
 
 	req, wireBody, err := svc.buildUpstreamRequest(
 		context.Background(), c, account, body, "sk-test", "api_key",
-		"deepseek-v4-flash", false, false,
+		"gpt-oss:120b-cloud", false, false,
 	)
 	require.NoError(t, err)
 	require.Equal(t, "https://ollama.com/v1/messages?beta=true", req.URL.String())
-	require.Equal(t, "deepseek-v4-flash", gjson.GetBytes(wireBody, "model").String())
+	require.Equal(t, "gpt-oss:120b-cloud", gjson.GetBytes(wireBody, "model").String())
 	require.Equal(t, int64(65535), gjson.GetBytes(wireBody, "max_tokens").Int())
 
 	t.Run("official anthropic base is untouched", func(t *testing.T) {
@@ -81,29 +81,29 @@ func TestBuildUpstreamRequest_ClampsOllamaCloudDeepSeekMaxTokens(t *testing.T) {
 		official.Credentials["base_url"] = "https://api.anthropic.com"
 		_, wire, err := svc.buildUpstreamRequest(
 			context.Background(), c, official, body, "sk-test", "api_key",
-			"deepseek-v4-flash", false, false,
+			"gpt-oss:120b-cloud", false, false,
 		)
 		require.NoError(t, err)
 		require.Equal(t, int64(256000), gjson.GetBytes(wire, "max_tokens").Int())
 	})
 
-	// D1′ 后 host 命中即钳制：非 DeepSeek 模型同样 clamp（此前该用例钉住
+	// D1′ 后 host 命中即钳制：其他模型同样 clamp（此前该用例钉住
 	// 「仅 DeepSeek 系 clamp」的旧行为，上游对 >65535 一律 400 与模型无关）。
-	t.Run("non deepseek model is clamped too", func(t *testing.T) {
-		nonDeepSeek := messagesClampBody("k3-256k", 256000)
+	t.Run("another model is clamped too", func(t *testing.T) {
+		otherModel := messagesClampBody("gpt-oss:20b-cloud", 256000)
 		_, wire, err := svc.buildUpstreamRequest(
-			context.Background(), c, account, nonDeepSeek, "sk-test", "api_key",
-			"k3-256k", false, false,
+			context.Background(), c, account, otherModel, "sk-test", "api_key",
+			"gpt-oss:20b-cloud", false, false,
 		)
 		require.NoError(t, err)
 		require.Equal(t, int64(65535), gjson.GetBytes(wire, "max_tokens").Int())
 	})
 
 	t.Run("at cap and extra cap zero untouched", func(t *testing.T) {
-		atCap := messagesClampBody("deepseek-v4-flash", 65535)
+		atCap := messagesClampBody("gpt-oss:120b-cloud", 65535)
 		_, wire, err := svc.buildUpstreamRequest(
 			context.Background(), c, account, atCap, "sk-test", "api_key",
-			"deepseek-v4-flash", false, false,
+			"gpt-oss:120b-cloud", false, false,
 		)
 		require.NoError(t, err)
 		require.Equal(t, int64(65535), gjson.GetBytes(wire, "max_tokens").Int())
@@ -112,20 +112,20 @@ func TestBuildUpstreamRequest_ClampsOllamaCloudDeepSeekMaxTokens(t *testing.T) {
 		disabled.Extra[OllamaCloudMaxTokensCapExtraKey] = 0
 		_, wire, err = svc.buildUpstreamRequest(
 			context.Background(), c, disabled, body, "sk-test", "api_key",
-			"deepseek-v4-flash", false, false,
+			"gpt-oss:120b-cloud", false, false,
 		)
 		require.NoError(t, err)
 		require.Equal(t, int64(256000), gjson.GetBytes(wire, "max_tokens").Int())
 	})
 }
 
-// TestBuildUpstreamRequestAnthropicAPIKeyPassthrough_ClampsOllamaCloudDeepSeekMaxTokens
+// TestBuildUpstreamRequestAnthropicAPIKeyPassthrough_ClampsOllamaCloudMaxTokens
 // 覆盖 Anthropic 平台 APIKey passthrough builder。
-func TestBuildUpstreamRequestAnthropicAPIKeyPassthrough_ClampsOllamaCloudDeepSeekMaxTokens(t *testing.T) {
+func TestBuildUpstreamRequestAnthropicAPIKeyPassthrough_ClampsOllamaCloudMaxTokens(t *testing.T) {
 	svc := &GatewayService{cfg: messagesClampTestConfig()}
 	c := newMessagesClampTestContext(t)
 
-	body := messagesClampBody("deepseek-v4-flash", 256000)
+	body := messagesClampBody("gpt-oss:120b-cloud", 256000)
 	account := messagesClampOllamaAccount(411, PlatformAnthropic)
 
 	req, wireBody, err := svc.buildUpstreamRequestAnthropicAPIKeyPassthrough(
@@ -144,16 +144,16 @@ func TestBuildUpstreamRequestAnthropicAPIKeyPassthrough_ClampsOllamaCloudDeepSee
 	require.Equal(t, int64(256000), gjson.GetBytes(wire, "max_tokens").Int())
 }
 
-// TestBuildNativeAnthropicUpstreamRequest_ClampsOllamaCloudDeepSeekMaxTokens 覆盖
+// TestBuildNativeAnthropicUpstreamRequest_ClampsOllamaCloudMaxTokens 覆盖
 // 国产供应商原生 Anthropic 协议 builder（Messages / Responses / CC 桥接共享）。
-func TestBuildNativeAnthropicUpstreamRequest_ClampsOllamaCloudDeepSeekMaxTokens(t *testing.T) {
+func TestBuildNativeAnthropicUpstreamRequest_ClampsOllamaCloudMaxTokens(t *testing.T) {
 	svc := &OpenAIGatewayService{cfg: messagesClampTestConfig()}
 	c := newMessagesClampTestContext(t)
 
-	body := messagesClampBody("deepseek-v4-flash", 256000)
+	body := messagesClampBody("gpt-oss:120b-cloud", 256000)
 
 	t.Run("anthropic protocol ollama base is clamped", func(t *testing.T) {
-		account := messagesClampOllamaAccount(421, PlatformDeepseek)
+		account := messagesClampOllamaAccount(421, PlatformOllamaCloud)
 		account.Credentials["api_protocol"] = APIProtocolAnthropic
 
 		targetURL, err := svc.nativeAnthropicTargetURL(account)
@@ -169,13 +169,13 @@ func TestBuildNativeAnthropicUpstreamRequest_ClampsOllamaCloudDeepSeekMaxTokens(
 	})
 
 	// adaptive 账号按 Anthropic 协议地址（api_base_urls[anthropic]）判定，而非 CC
-	// 地址：anthropic 指向 ollama.com、chat_completions 指向官方 DeepSeek 时命中。
+	// 地址：anthropic 指向 ollama.com、chat_completions 指向其他中转 时命中。
 	t.Run("adaptive uses anthropic base not cc base", func(t *testing.T) {
-		account := messagesClampOllamaAccount(422, PlatformDeepseek)
+		account := messagesClampOllamaAccount(422, PlatformOllamaCloud)
 		account.Credentials["api_protocol"] = APIProtocolAdaptive
 		account.Credentials["api_base_urls"] = map[string]any{
 			APIProtocolAnthropic:       "https://ollama.com",
-			APIProtocolChatCompletions: "https://api.deepseek.com",
+			APIProtocolChatCompletions: "https://relay.example",
 		}
 
 		targetURL, err := svc.nativeAnthropicTargetURL(account)
@@ -188,13 +188,13 @@ func TestBuildNativeAnthropicUpstreamRequest_ClampsOllamaCloudDeepSeekMaxTokens(
 		require.Equal(t, int64(65535), gjson.GetBytes(wireBody, "max_tokens").Int())
 	})
 
-	// 反向：实际 Anthropic 上游非 ollama.com（官方 anthropic 端点），即使 CC 地址
+	// 反向：实际 Anthropic 上游非 ollama.com（自定义中转），即使 CC 地址
 	// 指向 ollama.com 且残留 usage extra，也不 clamp。
 	t.Run("non-ollama anthropic base with cc ollama base and usage extra untouched", func(t *testing.T) {
-		account := messagesClampOllamaAccount(423, PlatformDeepseek)
+		account := messagesClampOllamaAccount(423, PlatformOllamaCloud)
 		account.Credentials["api_protocol"] = APIProtocolAdaptive
 		account.Credentials["api_base_urls"] = map[string]any{
-			APIProtocolAnthropic:       "https://api.deepseek.com/anthropic",
+			APIProtocolAnthropic:       "https://relay.example/anthropic",
 			APIProtocolChatCompletions: "https://ollama.com",
 		}
 		account.Extra[OllamaCloudUsageSnapshotExtraKey] = map[string]any{"status": "ok"}
@@ -205,16 +205,16 @@ func TestBuildNativeAnthropicUpstreamRequest_ClampsOllamaCloudDeepSeekMaxTokens(
 			context.Background(), c, account, body, "sk-test", targetURL,
 		)
 		require.NoError(t, err)
-		require.Equal(t, "https://api.deepseek.com/anthropic/v1/messages", req.URL.String())
+		require.Equal(t, "https://relay.example/anthropic/v1/messages", req.URL.String())
 		require.Equal(t, int64(256000), gjson.GetBytes(wireBody, "max_tokens").Int())
 	})
 
-	// 官方 DeepSeek Anthropic 协议（平台默认端点）字节级不变。
-	t.Run("official deepseek anthropic default untouched", func(t *testing.T) {
+	// Command Code Anthropic 协议（平台默认端点）字节级不变。
+	t.Run("command code anthropic default untouched", func(t *testing.T) {
 		account := &Account{
 			ID:       424,
-			Name:     "official-deepseek-anthropic",
-			Platform: PlatformDeepseek,
+			Name:     "command-code-anthropic",
+			Platform: PlatformCommandCode,
 			Type:     AccountTypeAPIKey,
 			Credentials: map[string]any{
 				"api_key":      "sk-test",
@@ -231,29 +231,29 @@ func TestBuildNativeAnthropicUpstreamRequest_ClampsOllamaCloudDeepSeekMaxTokens(
 		require.Equal(t, int64(256000), gjson.GetBytes(wireBody, "max_tokens").Int())
 	})
 
-	// 非 DeepSeek 模型（映射后出站 model）按 host 判定同样 clamp（D1′）。
-	t.Run("non deepseek model is clamped too", func(t *testing.T) {
-		account := messagesClampOllamaAccount(425, PlatformDeepseek)
+	// 其他模型（映射后出站 model）按 host 判定同样 clamp（D1′）。
+	t.Run("another model is clamped too", func(t *testing.T) {
+		account := messagesClampOllamaAccount(425, PlatformOllamaCloud)
 		account.Credentials["api_protocol"] = APIProtocolAnthropic
-		nonDeepSeek := messagesClampBody("glm-4.7", 256000)
+		otherModel := messagesClampBody("gpt-oss:20b-cloud", 256000)
 		targetURL, err := svc.nativeAnthropicTargetURL(account)
 		require.NoError(t, err)
 		_, wireBody, err := svc.buildNativeAnthropicUpstreamRequest(
-			context.Background(), c, account, nonDeepSeek, "sk-test", targetURL,
+			context.Background(), c, account, otherModel, "sk-test", targetURL,
 		)
 		require.NoError(t, err)
 		require.Equal(t, int64(65535), gjson.GetBytes(wireBody, "max_tokens").Int())
 	})
 }
 
-// messagesClampProductionAccount 复刻生产账号 162：platform=deepseek、type=apikey、
+// messagesClampProductionAccount 构造 Ollama Cloud 的 API Key 账号，
 // api_protocol=adaptive、base_url 与 api_base_urls 均指向 ollama.com（anthropic 地址
 // 带 trailing '/'，CC/Responses 地址带 /v1 后缀）。
 func messagesClampProductionAccount(id int64) *Account {
 	return &Account{
 		ID:       id,
 		Name:     "ollama-cloud-prod",
-		Platform: PlatformDeepseek,
+		Platform: PlatformOllamaCloud,
 		Type:     AccountTypeAPIKey,
 		Credentials: map[string]any{
 			"api_key":      "sk-test",
@@ -278,7 +278,7 @@ func TestBuildNativeAnthropicUpstreamRequest_ClampsTrailingSlashOllamaBase(t *te
 	svc := &OpenAIGatewayService{cfg: messagesClampTestConfig()}
 	c := newMessagesClampTestContext(t)
 	account := messagesClampProductionAccount(431)
-	body := messagesClampBody("deepseek-v4-flash", 256000)
+	body := messagesClampBody("gpt-oss:120b-cloud", 256000)
 
 	// 真实出站 URL：trailing '/' 被既有组装归一化掉，请求确实可达 ollama.com。
 	targetURL, err := svc.nativeAnthropicTargetURL(account)
@@ -290,7 +290,7 @@ func TestBuildNativeAnthropicUpstreamRequest_ClampsTrailingSlashOllamaBase(t *te
 	)
 	require.NoError(t, err)
 	require.Equal(t, "https://ollama.com/v1/messages", req.URL.String())
-	require.Equal(t, "deepseek-v4-flash", gjson.GetBytes(wireBody, "model").String())
+	require.Equal(t, "gpt-oss:120b-cloud", gjson.GetBytes(wireBody, "model").String())
 	require.Equal(t, int64(65535), gjson.GetBytes(wireBody, "max_tokens").Int(),
 		"anthropic base trailing '/' 时仍须命中 clamp（生产 400 回归）")
 }
@@ -301,7 +301,7 @@ func TestBuildNativeAnthropicUpstreamRequest_ClampsTrailingSlashOllamaBase(t *te
 func TestBuildUpstreamRequest_ClampsTrailingSlashOllamaBase(t *testing.T) {
 	svc := &GatewayService{cfg: messagesClampTestConfig()}
 	c := newMessagesClampTestContext(t)
-	body := messagesClampBody("deepseek-v4-flash", 256000)
+	body := messagesClampBody("gpt-oss:120b-cloud", 256000)
 
 	newAccount := func(id int64) *Account {
 		account := messagesClampOllamaAccount(id, PlatformAnthropic)
@@ -312,7 +312,7 @@ func TestBuildUpstreamRequest_ClampsTrailingSlashOllamaBase(t *testing.T) {
 	t.Run("builder A trailing slash base is clamped", func(t *testing.T) {
 		req, wireBody, err := svc.buildUpstreamRequest(
 			context.Background(), c, newAccount(441), body, "sk-test", "api_key",
-			"deepseek-v4-flash", false, false,
+			"gpt-oss:120b-cloud", false, false,
 		)
 		require.NoError(t, err)
 		require.Equal(t, "https://ollama.com/v1/messages?beta=true", req.URL.String())
@@ -334,7 +334,7 @@ func TestBuildUpstreamRequest_ClampsTrailingSlashOllamaBase(t *testing.T) {
 			account.Credentials["base_url"] = base
 			_, wireBody, err := svc.buildUpstreamRequest(
 				context.Background(), c, account, body, "sk-test", "api_key",
-				"deepseek-v4-flash", false, false,
+				"gpt-oss:120b-cloud", false, false,
 			)
 			require.NoError(t, err)
 			require.Equal(t, int64(256000), gjson.GetBytes(wireBody, "max_tokens").Int(),

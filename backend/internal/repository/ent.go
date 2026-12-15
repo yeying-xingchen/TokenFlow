@@ -84,6 +84,25 @@ func isTransientDatabaseInitializationError(err error) bool {
 	return code == "57P03" || strings.HasPrefix(code, "08")
 }
 
+func openPostgresDriver(cfg *config.Config) (*entsql.Driver, error) {
+	dsn := cfg.Database.DSNWithTimezone(cfg.Timezone)
+	if cfg.Database.Password == "" && !cfg.Server.EnableServerTiming {
+		// 未指定密码时保留原来的逐次解析，允许新连接读取更新后的 PGPASSWORD。
+		return entsql.Open(dialect.Postgres, dsn)
+	}
+
+	// lib/pq 的 Driver.Open 每次建连都会重解析 DSN 和进程环境，且丢弃拨号上下文。
+	// 连接池共用一个 Connector；每次 Connect 由 pq 复制参数并独立建立连接。
+	connector, err := pq.NewConnector(dsn)
+	if err != nil {
+		return nil, err
+	}
+	if cfg.Server.EnableServerTiming {
+		return entsql.OpenDB(dialect.Postgres, sql.OpenDB(newServerTimingConnector(connector))), nil
+	}
+	return entsql.OpenDB(dialect.Postgres, sql.OpenDB(connector)), nil
+}
+
 // InitEnt 初始化 Ent ORM 客户端并返回客户端实例和底层的 *sql.DB。
 //
 // 该函数执行以下操作：
@@ -108,25 +127,9 @@ func InitEnt(cfg *config.Config) (*ent.Client, *sql.DB, error) {
 		return nil, nil, err
 	}
 
-	// 构建包含时区信息的数据库连接字符串 (DSN)。
-	// 时区信息会传递给 PostgreSQL，确保数据库层面的时间处理正确。
-	dsn := cfg.Database.DSNWithTimezone(cfg.Timezone)
-
-	// 使用 Ent 的 SQL 驱动打开 PostgreSQL 连接。
-	// dialect.Postgres 指定使用 PostgreSQL 方言进行 SQL 生成。
-	var drv *entsql.Driver
-	if cfg.Server.EnableServerTiming {
-		connector, err := pq.NewConnector(dsn)
-		if err != nil {
-			return nil, nil, err
-		}
-		drv = entsql.OpenDB(dialect.Postgres, sql.OpenDB(newServerTimingConnector(connector)))
-	} else {
-		var err error
-		drv, err = entsql.Open(dialect.Postgres, dsn)
-		if err != nil {
-			return nil, nil, err
-		}
+	drv, err := openPostgresDriver(cfg)
+	if err != nil {
+		return nil, nil, err
 	}
 	applyDBPoolSettings(drv.DB(), cfg)
 

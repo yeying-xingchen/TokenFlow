@@ -1,5 +1,7 @@
 export default {
   dashboard: {
+    loadError: '暂时无法加载账户概览',
+    refreshError: '部分数据未能更新，请稍后重试。',
     title: '仪表盘',
     welcomeMessage: '欢迎回来！这是您账户的概览。',
     balance: '余额',

@@ -36,7 +36,8 @@ const routes: RouteRecordRaw[] = [
     component: () => import('@/views/HomeView.vue'),
     meta: {
       requiresAuth: false,
-      title: 'Home'
+      title: 'Home',
+      titleKey: 'home.overview'
     }
   },
   {
@@ -483,6 +484,18 @@ const routes: RouteRecordRaw[] = [
       title: 'Group Management',
       titleKey: 'admin.groups.title',
       descriptionKey: 'admin.groups.description'
+    }
+  },
+  {
+    path: '/admin/harvest-flow',
+    name: 'AdminCodexTicketGroups',
+    component: () => import('@/views/admin/CodexTicketGroupsView.vue'),
+    meta: {
+      requiresAuth: true,
+      requiresAdmin: true,
+      title: 'Codex Ticket Settings',
+      titleKey: 'admin.groups.codexTicket.title',
+      descriptionKey: 'admin.groups.codexTicket.description'
     }
   },
   {
@@ -972,6 +985,7 @@ router.beforeEach(async (to, _from, next) => {
   // 简易模式下限制访问某些页面
   if (authStore.isSimpleMode) {
     const restrictedPaths = [
+      '/admin/harvest-flow',
       '/admin/subscriptions',
       '/admin/redeem',
       '/subscriptions',

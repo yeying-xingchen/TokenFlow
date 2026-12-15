@@ -83,20 +83,20 @@ func stickyNilDerefTestContexts() map[string]func() context.Context {
 		// 非 composite 池：plain ctx 也曾 panic（deref 发生在 denied 判定取参之前）。
 		"plain_ctx_no_pool": func() context.Context { return context.Background() },
 		"composite_pool_ctx": func() context.Context {
-			return WithCompositeCandidatePlatforms(context.Background(), []string{PlatformDeepseek, PlatformOpenAI})
+			return WithCompositeCandidatePlatforms(context.Background(), []string{PlatformCommandCode, PlatformOpenAI})
 		},
 		"composite_pool_denied_ctx": func() context.Context {
-			ctx := WithCompositeCandidatePlatforms(context.Background(), []string{PlatformDeepseek, PlatformOpenAI})
-			return WithCompositePoolDeniedPlatforms(ctx, []string{PlatformDeepseek})
+			ctx := WithCompositeCandidatePlatforms(context.Background(), []string{PlatformCommandCode, PlatformOpenAI})
+			return WithCompositePoolDeniedPlatforms(ctx, []string{PlatformCommandCode})
 		},
 	}
 }
 
-// stickyNilDerefAccounts：44001 (deepseek) 是 sticky 指向、"查询即消失"的账号；
+// stickyNilDerefAccounts：44001 (command_code) 是 sticky 指向、"查询即消失"的账号；
 // 44002 (openai) 是健康替代账号。
 func stickyNilDerefAccounts(groupID int64) []Account {
 	return []Account{
-		compositePoolTestAccount(44001, PlatformDeepseek, groupID, 0, map[string]any{"my-model": "deepseek-chat"}),
+		compositePoolTestAccount(44001, PlatformCommandCode, groupID, 0, map[string]any{"my-model": "openai/gpt-4.1-mini"}),
 		compositePoolTestAccount(44002, PlatformOpenAI, groupID, 0, map[string]any{"my-model": "gpt-4o"}),
 	}
 }
@@ -167,7 +167,7 @@ func TestOpenAICompositePoolStickyNilAccount_AdvancedSchedulerControl(t *testing
 	svc := newStickyNilDerefTestService(stickyNilDerefAccounts(groupID), cache, 44001)
 	svc.rateLimitService = newOpenAIAdvancedSchedulerRateLimitService("true")
 	svc.cfg.Gateway.Scheduling.LoadBatchEnabled = true
-	ctx := WithCompositeCandidatePlatforms(context.Background(), []string{PlatformDeepseek, PlatformOpenAI})
+	ctx := WithCompositeCandidatePlatforms(context.Background(), []string{PlatformCommandCode, PlatformOpenAI})
 	require.NoError(t, svc.BindStickySession(ctx, &groupID, sessionHash, 44001))
 
 	selection, decision, err := svc.SelectAccountWithScheduler(ctx, &groupID, "", sessionHash, model, nil, OpenAIUpstreamTransportAny, false)

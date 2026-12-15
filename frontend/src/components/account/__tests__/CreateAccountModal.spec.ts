@@ -227,7 +227,7 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
 
   it('fills the name and notes from the unsaved API key and its adaptive Chat URL', async () => {
     const wrapper = mountModal()
-    await selectButtonByText(wrapper, 'Kimi')
+    await wrapper.get('[data-testid="platform-button-cline"]').trigger('click')
     await wrapper.get('[data-testid="cn-adaptive-base-url-chat_completions"]').setValue('https://relay.example/v1')
     await wrapper.get('form input[type="password"]').setValue('test-key')
     previewUpstreamGroup.mockResolvedValue({ name: '标准组', notes: '共享账号' })
@@ -236,7 +236,7 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
     await flushPromises()
 
     expect(previewUpstreamGroup).toHaveBeenCalledWith({
-      platform: 'kimi', base_url: 'https://relay.example/v1', api_key: 'test-key', proxy_id: null
+      platform: 'cline', base_url: 'https://relay.example/v1', api_key: 'test-key', proxy_id: null
     }, expect.anything())
     expect(wrapper.get<HTMLInputElement>('[data-tour="account-form-name"]').element.value).toBe('标准组')
     expect(wrapper.get<HTMLTextAreaElement>('textarea').element.value).toBe('共享账号')
@@ -272,14 +272,14 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
     await wrapper.get('form#create-account-form input[type="password"]').setValue('synthetic-key')
     await wrapper.get('[data-testid="create-openai-passthrough-toggle"]').trigger('click')
     await wrapper.get('[data-testid="create-openai-passthrough-model-filter"]').setValue(true)
-    wrapper.getComponent(ModelWhitelistSelectorStub).vm.$emit('update:modelValue', ['qwen3.8-max'])
+    wrapper.getComponent(ModelWhitelistSelectorStub).vm.$emit('update:modelValue', ['gpt-5.4'])
     await wrapper.get('form#create-account-form').trigger('submit.prevent')
     await flushPromises()
 
     const payload = createAccountMock.mock.calls[0]?.[0]
     expect(payload.extra.openai_passthrough).toBe(true)
     expect(payload.extra.openai_passthrough_model_filter).toBe(true)
-    expect(payload.credentials.model_mapping).toEqual({ 'qwen3.8-max': 'qwen3.8-max' })
+    expect(payload.credentials.model_mapping).toEqual({ 'gpt-5.4': 'gpt-5.4' })
     wrapper.unmount()
   })
 
@@ -456,13 +456,17 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
     await wrapper.get('form#create-account-form input[type="password"]').setValue('test-api-key')
     await selectButtonByText(wrapper, 'admin.accounts.modelMapping')
     await selectButtonByText(wrapper, 'admin.accounts.addMapping')
-    await wrapper.get('input[placeholder="admin.accounts.requestModel"]').setValue('public-glm')
+    await wrapper.get('input[placeholder="admin.accounts.requestModel"]').setValue('public-alias')
     await wrapper.get('input[placeholder="admin.accounts.actualModel"]').setValue('glm-5.3')
+    await wrapper.get('form#create-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(createAccountMock).not.toHaveBeenCalled()
+    await wrapper.get('input[placeholder="admin.accounts.actualModel"]').setValue('gpt-5.4')
     await wrapper.get('form#create-account-form').trigger('submit.prevent')
     await flushPromises()
 
     expect(createAccountMock.mock.calls[0]?.[0]?.credentials?.model_mapping).toEqual({
-      'public-glm': 'glm-5.3'
+      'public-alias': 'gpt-5.4'
     })
     expect(syncUpstreamModelsMock).toHaveBeenCalledWith(42)
   })
@@ -638,8 +642,6 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
         { pattern: 'gpt-*', protocol: 'responses' },
         { pattern: 'muse-spark-*', protocol: 'responses' },
         { pattern: 'claude-*', protocol: 'anthropic' },
-        { pattern: 'qwen3.8-max', protocol: 'chat_completions' },
-        { pattern: 'qwen*', protocol: 'anthropic' }
       ]
     })
   })
@@ -668,8 +670,6 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
         { pattern: 'grok-*', protocol: 'responses' },
         { pattern: 'gpt-*', protocol: 'responses' },
         { pattern: 'muse-spark-*', protocol: 'responses' },
-        { pattern: 'minimax-*', protocol: 'anthropic' },
-        { pattern: 'qwen*', protocol: 'anthropic' }
       ]
     })
   })
@@ -801,29 +801,14 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
       expect(credentials).not.toHaveProperty('protocol_rules')
     })
 
-    it('falls back to the Kimi default mode after a server-only provider', async () => {
-      const wrapper = mountModal()
-      await wrapper.get('[data-testid="platform-button-acme_router"]').trigger('click')
-      await selectButtonByText(wrapper, 'Kimi')
-      await wrapper.get('form#create-account-form input[type="text"]').setValue('kimi')
-      await wrapper.get('form#create-account-form input[type="password"]').setValue('sk-kimi')
-
-      await wrapper.get('form#create-account-form').trigger('submit.prevent')
-      await flushPromises()
-
-      expect(createAccountMock.mock.calls[0]?.[0]?.credentials).toMatchObject({
-        account_mode: 'payg',
-        base_url: 'https://api.moonshot.cn/v1',
-      })
-      expect(createAccountMock.mock.calls[0]?.[0]?.credentials).not.toHaveProperty('protocol_rules')
-    })
   })
 
-  it('groups the aggregators on their own row below the CN providers', () => {
+  it('retains aggregators without the retired providers', () => {
     const wrapper = mountModal()
     const labels = (testid: string) =>
       wrapper.get(`[data-testid="${testid}"]`).findAll('button').map(button => button.text().trim())
-    expect(labels('platform-row-cn')).toEqual(['Kimi', 'Zhipu GLM', 'DeepSeek', 'MiniMax'])
+    expect(wrapper.find('[data-testid="platform-row-cn"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toMatch(/Kimi|DeepSeek|MiniMax|Zhipu/)
     expect(labels('platform-row-aggregators')).toEqual(['OpenCode', 'Command Code', 'Cline', 'Ollama'])
     // Ollama Cloud 有专属表单（双额度模式），不得再由平台清单生成一个通用按钮。
     expect(wrapper.find('[data-testid="platform-button-ollama_cloud"]').exists()).toBe(false)
@@ -853,83 +838,16 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
     expect(payload?.credentials?.api_base_urls).not.toHaveProperty('anthropic')
   })
 
-  it('submits adaptive Kimi protocol endpoints', async () => {
-    const wrapper = mountModal()
-    await selectButtonByText(wrapper, 'Kimi')
-    await wrapper.get('form#create-account-form input[type="text"]').setValue('Kimi adaptive')
-    await wrapper.get('form#create-account-form input[type="password"]').setValue('sk-kimi')
-
-    await wrapper.get('form#create-account-form').trigger('submit.prevent')
-    await flushPromises()
-
-    expect(createAccountMock).toHaveBeenCalledTimes(1)
-    expect(createAccountMock.mock.calls[0]?.[0]?.credentials).toMatchObject({
-      account_mode: 'payg',
-      api_protocol: 'adaptive',
-      base_url: 'https://api.moonshot.cn/v1',
-      api_base_urls: {
-        chat_completions: 'https://api.moonshot.cn/v1',
-        anthropic: 'https://api.moonshot.cn/anthropic',
-        responses: 'https://api.moonshot.cn/v1'
-      }
-    })
-  })
-
-  it('submits adaptive Kimi Coding Plan Responses endpoint', async () => {
-    const wrapper = mountModal()
-    await selectButtonByText(wrapper, 'Kimi')
-    await selectButtonByText(wrapper, 'admin.accounts.cnProviders.accountMode.coding')
-    await wrapper.get('form#create-account-form input[type="text"]').setValue('Kimi coding')
-    await wrapper.get('form#create-account-form input[type="password"]').setValue('sk-kimi-coding')
-
-    await wrapper.get('form#create-account-form').trigger('submit.prevent')
-    await flushPromises()
-
-    expect(createAccountMock).toHaveBeenCalledTimes(1)
-    expect(createAccountMock.mock.calls[0]?.[0]?.credentials).toMatchObject({
-      account_mode: 'coding',
-      api_protocol: 'adaptive',
-      base_url: 'https://api.kimi.com/coding/v1',
-      api_base_urls: {
-        chat_completions: 'https://api.kimi.com/coding/v1',
-        anthropic: 'https://api.kimi.com/coding',
-        responses: 'https://api.kimi.com/coding/v1'
-      }
-    })
-  })
-
-  it('submits adaptive MiniMax protocol endpoints', async () => {
-    const wrapper = mountModal()
-    await selectButtonByText(wrapper, 'MiniMax')
-    await wrapper.get('form#create-account-form input[type="text"]').setValue('MiniMax adaptive')
-    await wrapper.get('form#create-account-form input[type="password"]').setValue('sk-minimax')
-
-    await wrapper.get('form#create-account-form').trigger('submit.prevent')
-    await flushPromises()
-
-    expect(createAccountMock).toHaveBeenCalledTimes(1)
-    expect(createAccountMock.mock.calls[0]?.[0]?.credentials).toMatchObject({
-      account_mode: 'payg',
-      api_protocol: 'adaptive',
-      base_url: 'https://api.minimaxi.com/v1',
-      api_base_urls: {
-        chat_completions: 'https://api.minimaxi.com/v1',
-        anthropic: 'https://api.minimaxi.com/anthropic',
-        responses: 'https://api.minimaxi.com/v1'
-      }
-    })
-  })
-
   it('uses the edited adaptive Chat endpoint when previewing upstream models', async () => {
     const wrapper = mountModal()
-    await selectButtonByText(wrapper, 'Kimi')
+    await wrapper.get('[data-testid="platform-button-cline"]').trigger('click')
     await wrapper
       .get('[data-testid="cn-adaptive-base-url-chat_completions"]')
       .setValue('https://relay.example.com/v1')
     await wrapper.get('form#create-account-form input[type="password"]').setValue('sk-relay')
 
     expect(wrapper.getComponent(ModelWhitelistSelectorStub).props('syncCredentials')).toMatchObject({
-      platform: 'kimi',
+      platform: 'cline',
       type: 'apikey',
       base_url: 'https://relay.example.com/v1',
       api_key: 'sk-relay'
@@ -1448,7 +1366,7 @@ describe('CreateAccountModal OpenAI ignore default service_tier downgrade', () =
       wrapper.get('[data-testid="openai-ignore-default-service-tier-downgrade-toggle"]').attributes('aria-checked')
     ).toBe('true')
 
-    await selectButtonByText(wrapper, 'Kimi')
+    await selectButtonByText(wrapper, 'Gemini')
     expect(
       wrapper.find('[data-testid="openai-ignore-default-service-tier-downgrade-toggle"]').exists()
     ).toBe(false)

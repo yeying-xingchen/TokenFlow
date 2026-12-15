@@ -68,8 +68,8 @@ func TestCompositePoolPublicAliasBilling_BothChainsBillConcreteModel(t *testing.
 			Result: &OpenAIForwardResult{
 				RequestID:     "oa_comp_req_source",
 				Model:         "gemini-flash-experimental",
-				BillingModel:  "qwen3.5:397b",
-				UpstreamModel: "qwen3.5:397b",
+				BillingModel:  "mistral-large-3:675b",
+				UpstreamModel: "mistral-large-3:675b",
 				Usage:         OpenAIUsage{InputTokens: 100_000, OutputTokens: 10_000},
 			},
 			APIKey:        apiKey,
@@ -84,8 +84,8 @@ func TestCompositePoolPublicAliasBilling_BothChainsBillConcreteModel(t *testing.
 		})
 		require.NoError(t, err)
 		require.NotNil(t, usageRepo.lastLog)
-		// qwen3.5:397b: 100k * $0.60e-6 + 10k * $3.60e-6 = $0.096 (绝非 $0)
-		require.InDelta(t, 0.096, usageRepo.lastLog.TotalCost, 1e-9)
+		// mistral-large-3:675b: 100k * $0.50e-6 + 10k * $1.50e-6 = $0.065 (绝非 $0)
+		require.InDelta(t, 0.065, usageRepo.lastLog.TotalCost, 1e-9)
 	})
 
 	t.Run("hosted_model_with_wildcard_multiplier_card_keeps_upstream_price", func(t *testing.T) {
@@ -105,7 +105,7 @@ func TestCompositePoolPublicAliasBilling_BothChainsBillConcreteModel(t *testing.
 			Result: &ForwardResult{
 				RequestID:     "ollama_wildcard_card",
 				Model:         "gpt-5.4",
-				UpstreamModel: "qwen3.5:397b",
+				UpstreamModel: "mistral-large-3:675b",
 				Usage:         ClaudeUsage{InputTokens: 100_000, OutputTokens: 10_000},
 				Duration:      time.Second,
 			},
@@ -120,7 +120,7 @@ func TestCompositePoolPublicAliasBilling_BothChainsBillConcreteModel(t *testing.
 			},
 		})
 		require.NoError(t, err)
-		require.InDelta(t, 0.096, usageRepo.lastLog.TotalCost, 1e-9, "hosted ollama_cloud must bill qwen3.5:397b, not gpt-5.4")
+		require.InDelta(t, 0.065, usageRepo.lastLog.TotalCost, 1e-9, "hosted ollama_cloud must bill mistral-large-3:675b, not gpt-5.4")
 	})
 }
 
@@ -138,9 +138,9 @@ func TestOllamaCloudPricingPreflight_WildcardMultiplierCardDoesNotBypassUnpriced
 	group := &Group{ID: groupID, Platform: PlatformOllamaCloud, Status: StatusActive, Hydrated: true}
 	ctx := context.WithValue(context.Background(), ctxkey.Group, group)
 
-	require.True(t, ollamaCloudModelUnpricedForBilling(ctx, resolver, "qwen3.5:32b-unpriced"),
+	require.True(t, ollamaCloudModelUnpricedForBilling(ctx, resolver, "gpt-oss:999b"),
 		"multiplier-only wildcard card must not make unpriced ollama model pass preflight")
-	require.False(t, ollamaCloudModelUnpricedForBilling(ctx, resolver, "qwen3.5:397b"),
+	require.False(t, ollamaCloudModelUnpricedForBilling(ctx, resolver, "mistral-large-3:675b"),
 		"base-priced ollama model must still pass preflight with wildcard multiplier card")
 }
 
@@ -183,7 +183,7 @@ func TestAccountTestService_OllamaCloudPinnedResponsesHonorsCustomRelayBaseURL(t
 	account := ollamaCloudTestAccount(603, map[string]any{
 		"api_protocol":  APIProtocolResponses,
 		"base_url":      "https://relay.example.com/v1",
-		"model_mapping": map[string]any{"public-alias": "qwen3.5:397b"},
+		"model_mapping": map[string]any{"public-alias": "mistral-large-3:675b"},
 	})
 	svc, upstream := adaptiveCNAccountTestService(account, adaptiveCNResponsesTestResponse())
 	c, _ := newTestContext()
@@ -193,7 +193,7 @@ func TestAccountTestService_OllamaCloudPinnedResponsesHonorsCustomRelayBaseURL(t
 	require.Len(t, upstream.requests, 1)
 	require.Equal(t, "https://relay.example.com/v1/responses", upstream.requests[0].URL.String(),
 		"custom relay base_url must not leak credentials to official ollama.com")
-	require.Contains(t, string(upstream.lastBody), `"model":"qwen3.5:397b"`)
+	require.Contains(t, string(upstream.lastBody), `"model":"mistral-large-3:675b"`)
 }
 
 // H3：ollama_cloud 映射目标为空串时，调度判不支持且请求期预检显式拦截。
@@ -253,9 +253,9 @@ func TestEstimateInflightReservation_CompositePoolScopesChannelMappingPerCandida
 		ID: 1, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true,
 		Credentials: map[string]any{"api_key": "sk-oa", "model_mapping": map[string]any{"pro-alias": "gpt-5.5-pro"}},
 	}})
-	snap.set(groupID, PlatformDeepseek, []Account{{
-		ID: 2, Platform: PlatformDeepseek, Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true,
-		Credentials: map[string]any{"api_key": "sk-ds", "model_mapping": map[string]any{"pro-alias": "deepseek-v4-pro"}},
+	snap.set(groupID, PlatformCline, []Account{{
+		ID: 2, Platform: PlatformCline, Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true,
+		Credentials: map[string]any{"api_key": "sk-cline", "model_mapping": map[string]any{"pro-alias": "gpt-5.4"}},
 	}})
 	repo := &inflightCountingAccountRepo{}
 	oaSvc := &OpenAIGatewayService{
@@ -271,7 +271,7 @@ func TestEstimateInflightReservation_CompositePoolScopesChannelMappingPerCandida
 		Group: &Group{ID: groupID, Platform: PlatformComposite, RateMultiplier: 1},
 		User:  &User{ID: 1, Balance: 100},
 	}
-	poolCtx := WithCompositeCandidatePlatforms(context.Background(), []string{PlatformDeepseek, PlatformOpenAI})
+	poolCtx := WithCompositeCandidatePlatforms(context.Background(), []string{PlatformCline, PlatformOpenAI})
 	cost, ok := oaSvc.EstimateInflightReservation(poolCtx, apiKey, InflightEstimateRequest{
 		Model:     "pro-alias",
 		BodyBytes: 4000, // 1000 input tokens
@@ -302,11 +302,11 @@ func TestAuditR6_OAuthGPTOSS_TagRestriction_AdminGates_MonitorAndCyber(t *testin
 		RestrictModels: true,
 		ModelPricing: []ChannelModelPricing{{
 			Platform: PlatformOllamaCloud,
-			Models:   []string{"deepseek-v4-flash"},
+			Models:   []string{"gpt-oss"},
 		}},
 	}, map[int64]string{groupID: PlatformComposite}))
 	ctx := WithResolvedTargetPlatform(context.Background(), PlatformOllamaCloud)
-	require.False(t, chSvc.IsModelRestricted(ctx, groupID, "deepseek-v4-flash:0731"))
+	require.False(t, chSvc.IsModelRestricted(ctx, groupID, "gpt-oss:120b"))
 	require.True(t, chSvc.IsModelRestricted(ctx, groupID, "unlisted-model:0731"))
 
 	// M2: ClearAccountError 拒绝恢复未定价的 ollama_cloud 账号，且仅允许 apikey 类型。

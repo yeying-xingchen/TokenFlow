@@ -722,34 +722,76 @@ func normalizeOpenAICompactRequestBody(body []byte) ([]byte, bool, error) {
 	if len(body) == 0 {
 		return body, false, nil
 	}
-	normalized := []byte(`{}`)
-	// Keep the current Codex /compact schema while still dropping request-scoped
-	// fields such as prompt_cache_key, store, and stream.
-	for _, field := range []string{
-		"model",
-		"input",
-		"instructions",
-		"tools",
-		"parallel_tool_calls",
-		"reasoning",
-		"service_tier",
-		"text",
-		"previous_response_id",
-	} {
-		value := gjson.GetBytes(body, field)
-		if !value.Exists() {
-			continue
-		}
-		next, err := sjson.SetRawBytes(normalized, field, []byte(value.Raw))
-		if err != nil {
-			return body, false, fmt.Errorf("normalize compact body %s: %w", field, err)
-		}
-		normalized = next
+	// Project only the Codex /compact fields in wire order. Repeated SetRaw
+	// calls would copy the entire input history once for each later field.
+	fields := [...]string{
+		"model", "input", "instructions", "tools", "parallel_tool_calls",
+		"reasoning", "service_tier", "text", "previous_response_id",
 	}
-	if next, removed, err := normalizeOpenAIParallelToolCallsWithoutTools(normalized, false); err != nil {
-		return body, false, err
-	} else if removed {
-		normalized = next
+	var normalized []byte
+	root := parseRawJSONView(body)
+	if root.IsObject() && gjson.ValidBytes(body) {
+		var raw [len(fields)]string
+		var hasTools bool
+		var input gjson.Result
+		size := 2
+		root.ForEach(func(key, value gjson.Result) bool {
+			for i, field := range fields {
+				if key.Str == field && raw[i] == "" {
+					// Match GetBytes: the first occurrence wins, including null.
+					raw[i] = value.Raw
+					switch field {
+					case "input":
+						input = value
+					case "tools":
+						hasTools = gjsonArrayHasElements(value)
+					}
+					size += len(field) + len(value.Raw) + 4
+					break
+				}
+			}
+			return true
+		})
+		normalized = make([]byte, 1, size)
+		normalized[0] = '{'
+		for i, value := range raw {
+			if value == "" {
+				continue
+			}
+			// Reuse the original slices instead of scanning the projected
+			// history and potentially copying it again to delete this key.
+			if fields[i] == "parallel_tool_calls" && !hasTools && !openAIInputHasAdditionalTools(input) {
+				continue
+			}
+			if len(normalized) > 1 {
+				normalized = append(normalized, ',')
+			}
+			normalized = append(normalized, '"')
+			normalized = append(normalized, fields[i]...)
+			normalized = append(normalized, '"', ':')
+			normalized = append(normalized, value...)
+		}
+		normalized = append(normalized, '}')
+	} else {
+		// This also runs before ingress validation. Preserve the existing
+		// lenient lookup and error handling for malformed/non-object bodies.
+		normalized = []byte(`{}`)
+		for _, field := range fields {
+			value := gjson.GetBytes(body, field)
+			if !value.Exists() {
+				continue
+			}
+			next, err := sjson.SetRawBytes(normalized, field, []byte(value.Raw))
+			if err != nil {
+				return body, false, fmt.Errorf("normalize compact body %s: %w", field, err)
+			}
+			normalized = next
+		}
+		if next, removed, err := normalizeOpenAIParallelToolCallsWithoutTools(normalized, false); err != nil {
+			return body, false, err
+		} else if removed {
+			normalized = next
+		}
 	}
 
 	if bytes.Equal(bytes.TrimSpace(body), bytes.TrimSpace(normalized)) {
@@ -787,11 +829,14 @@ func openAIRequestBodyHasTools(body []byte) bool {
 	if !bytes.Contains(body, []byte("additional_tools")) && !JSONMayEscapePlainASCII(body) {
 		return false
 	}
+	return openAIInputHasAdditionalTools(root.Get("input"))
+}
+
+func openAIInputHasAdditionalTools(input gjson.Result) bool {
 	found := false
 	isAdditionalToolsWithTools := func(item gjson.Result) bool {
 		return strings.TrimSpace(item.Get("type").String()) == "additional_tools" && gjsonArrayHasElements(item.Get("tools"))
 	}
-	input := root.Get("input")
 	if !input.IsArray() {
 		// gjson 把非数组的值当作只含它自身的数组。
 		return input.Type != gjson.Null && isAdditionalToolsWithTools(input)
@@ -1745,7 +1790,13 @@ func normalizeOpenAIOAuthResponsesCompatibilityBody(body []byte) ([]byte, bool, 
 	}
 	normalized := body
 	changed := false
-	prompt := parseRawJSONView(normalized).Get("prompt")
+	// Plain ASCII keys can only be hidden by \u00XX escapes. False positives
+	// (e.g. words in user content) still go through the original path lookup.
+	mayEscape := bytes.Contains(body, []byte(`\u00`)) && JSONMayEscapePlainASCII(body)
+	var prompt gjson.Result
+	if mayEscape || bytes.Contains(body, []byte("prompt")) {
+		prompt = parseRawJSONView(body).Get("prompt")
+	}
 	if prompt.Exists() {
 		input := parseRawJSONView(normalized).Get("input")
 		if prompt.Type != gjson.Null && (!input.Exists() || input.Type == gjson.Null) {
@@ -1762,7 +1813,7 @@ func normalizeOpenAIOAuthResponsesCompatibilityBody(body []byte) ([]byte, bool, 
 		normalized = next
 		changed = true
 	}
-	if parseRawJSONView(normalized).Get("commands").Exists() {
+	if (mayEscape || bytes.Contains(body, []byte("commands"))) && parseRawJSONView(normalized).Get("commands").Exists() {
 		next, err := sjson.DeleteBytes(normalized, "commands")
 		if err != nil {
 			return body, false, fmt.Errorf("normalize oauth responses delete commands: %w", err)
@@ -1771,11 +1822,14 @@ func normalizeOpenAIOAuthResponsesCompatibilityBody(body []byte) ([]byte, bool, 
 		changed = true
 	}
 	// Only remove the input-item field, never same-named user content.
+	const field = "internal_chat_message_metadata_passthrough"
+	if !mayEscape && !bytes.Contains(body, []byte(field)) {
+		return normalized, changed, nil
+	}
 	input := parseRawJSONView(normalized).Get("input")
 	if !input.IsArray() {
 		return normalized, changed, nil
 	}
-	const field = "internal_chat_message_metadata_passthrough"
 	hasMetadata := false
 	input.ForEach(func(_, item gjson.Result) bool {
 		hasMetadata = item.IsObject() && item.Get(field).Exists()
@@ -1991,14 +2045,9 @@ func normalizeOpenAIResponsesCompatibilityBodyWithOptions(body []byte, account *
 		}
 		normalized = oauthBody
 		changed = changed || oauthChanged
-		for _, field := range openAIChatGPTInternalUnsupportedFields {
-			if !gjson.GetBytes(normalized, field).Exists() {
-				continue
-			}
-			next, deleteErr := sjson.DeleteBytes(normalized, field)
-			if deleteErr != nil {
-				return body, false, fmt.Errorf("normalize websocket body delete %s: %w", field, deleteErr)
-			}
+		if next, removed, err := stripOpenAIChatGPTInternalUnsupportedFields(normalized, "websocket"); err != nil {
+			return body, false, err
+		} else if removed {
 			normalized = next
 			changed = true
 		}
@@ -2079,6 +2128,30 @@ func normalizeOpenAIResponsesCompatibilityBodyWithOptions(body []byte, account *
 	return normalized, changed, nil
 }
 
+// Check for absent field names with a byte search instead of parsing the whole
+// history per unsupported key. The root lookups and deletion order stay intact
+// for possible matches, including escaped and duplicate keys.
+func stripOpenAIChatGPTInternalUnsupportedFields(body []byte, transport string) ([]byte, bool, error) {
+	mayEscape := bytes.Contains(body, []byte(`\u00`)) && JSONMayEscapePlainASCII(body)
+	normalized := body
+	changed := false
+	for _, field := range openAIChatGPTInternalUnsupportedFields {
+		if !mayEscape && !bytes.Contains(body, []byte(field)) {
+			continue
+		}
+		if !gjson.GetBytes(normalized, field).Exists() {
+			continue
+		}
+		next, err := sjson.DeleteBytes(normalized, field)
+		if err != nil {
+			return body, false, fmt.Errorf("normalize %s body delete %s: %w", transport, field, err)
+		}
+		normalized = next
+		changed = true
+	}
+	return normalized, changed, nil
+}
+
 // normalizeOpenAIPassthroughOAuthBody 将透传 OAuth 请求体收敛为旧链路关键行为：
 // 1) 删除 ChatGPT internal API 不支持的顶层 Responses 参数
 // 2) store=false 3) 非 compact 保持 stream=true；compact 强制 stream=false
@@ -2098,14 +2171,9 @@ func normalizeOpenAIPassthroughOAuthBody(body []byte, compact bool) ([]byte, boo
 		changed = true
 	}
 
-	for _, field := range openAIChatGPTInternalUnsupportedFields {
-		if value := gjson.GetBytes(normalized, field); !value.Exists() {
-			continue
-		}
-		next, err := sjson.DeleteBytes(normalized, field)
-		if err != nil {
-			return body, false, fmt.Errorf("normalize passthrough body delete %s: %w", field, err)
-		}
+	if next, removed, err := stripOpenAIChatGPTInternalUnsupportedFields(normalized, "passthrough"); err != nil {
+		return body, false, err
+	} else if removed {
 		normalized = next
 		changed = true
 	}

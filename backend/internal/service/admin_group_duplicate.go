@@ -146,6 +146,7 @@ func cloneGroupForDuplicate(source *Group, operationID string) *Group {
 		SortOrder:                       source.SortOrder,
 		AllowMessagesDispatch:           source.AllowMessagesDispatch,
 		AllowLive:                       source.AllowLive,
+		CodexTicketEnabled:              false, // 新分组需由管理员单独开启。
 		ForceOpenAIFast:                 source.ForceOpenAIFast,
 		ForceOpenAIUltrafast:            source.ForceOpenAIUltrafast,
 		FreeOpenAIFast:                  source.FreeOpenAIFast,
@@ -210,6 +211,12 @@ func (s *adminServiceImpl) DuplicateGroup(ctx context.Context, id int64, actorSc
 
 	source, err := s.groupRepo.GetByID(ctx, id)
 	if err != nil {
+		return nil, err
+	}
+	if retiredAdminPlatform(source.Platform) {
+		return nil, errRetiredPlatform
+	}
+	if err := validateGroupModelSettings(source.ModelRouting, &source.DefaultMappedModel, &source.MessagesDispatchModelConfig, &source.ModelAllowlist); err != nil {
 		return nil, err
 	}
 	if s.groupDuplicateRepo == nil {

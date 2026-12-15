@@ -219,7 +219,7 @@ func (a *Account) EffectiveLoadFactor() int {
 }
 
 func (a *Account) IsSchedulable() bool {
-	if !a.IsActive() || !a.Schedulable {
+	if !a.IsActive() || !a.Schedulable || a.IsCNProvider() {
 		return false
 	}
 	now := time.Now()
@@ -359,9 +359,7 @@ func (a *Account) GetOllamaCloudAccountMode() string {
 }
 
 // IsOpenAICompatible 报告账号是否走 OpenAI 网关（OpenAI 协议族）。
-// openai/grok 原生走 OpenAI 网关；国产供应商同为 OpenAI Chat Completions
-// 兼容上游，也经 OpenAI 网关转发。OpenCode 与 Ollama Cloud 同样经 OpenAI
-// 网关按模型/协议分流。
+// 仅注册到当前平台清单的供应商可以通过该网关分流。
 func (a *Account) IsOpenAICompatible() bool {
 	return a != nil && domain.UsesOpenAIGateway(a.Platform)
 }
@@ -1865,40 +1863,7 @@ func (a *Account) GetCodingPlanProvider() string {
 		}
 		return ""
 	}
-	if a.GetAccountMode() != AccountModeCoding {
-		return ""
-	}
-	baseURL := strings.ToLower(a.GetOpenAIBaseURL())
-	switch {
-	case isKimiCodingBaseURL(a.GetOpenAIBaseURL()):
-		return PlatformKimi
-	case strings.Contains(baseURL, "bigmodel.cn"), strings.Contains(baseURL, "api.z.ai"):
-		return PlatformZhipu
-	case strings.Contains(baseURL, "minimax.io"),
-		strings.Contains(baseURL, "minimaxi.com"),
-		strings.Contains(baseURL, "minimax.com"):
-		return PlatformMiniMax
-	default:
-		return ""
-	}
-}
-
-func isKimiCodingBaseURL(baseURL string) bool {
-	parsed, err := url.Parse(baseURL)
-	if err != nil || parsed.Scheme != "https" || parsed.User != nil || parsed.Opaque != "" ||
-		parsed.RawQuery != "" || parsed.ForceQuery || strings.Contains(baseURL, "#") {
-		return false
-	}
-	host := strings.ToLower(parsed.Host)
-	if host != "api.kimi.com" && host != "api.kimi.ai" && host != "api.kimi.com:443" && host != "api.kimi.ai:443" {
-		return false
-	}
-	switch parsed.EscapedPath() {
-	case "/coding", "/coding/", "/coding/v1", "/coding/v1/":
-		return true
-	default:
-		return false
-	}
+	return ""
 }
 
 func (a *Account) GetOpenAIAccessToken() string {
@@ -2088,11 +2053,6 @@ func (a *Account) GetOpenAISessionID() string {
 func (a *Account) SupportsOpenAIEndpointCapability(capability OpenAIEndpointCapability) bool {
 	if a == nil {
 		return false
-	}
-	if capability == OpenAIEndpointCapabilitySeedance {
-		configured, _ := a.openAIEndpointCapabilitySet()
-		return configured["seedance"] && a.Platform == PlatformOpenAI && a.Type == AccountTypeAPIKey &&
-			strings.TrimSpace(a.GetCredential("base_url")) != ""
 	}
 	if capability == "" {
 		return true

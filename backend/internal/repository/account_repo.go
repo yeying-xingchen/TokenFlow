@@ -2791,13 +2791,61 @@ func (r *accountRepository) UpdateSessionWindow(ctx context.Context, id int64, s
 	if err != nil {
 		return err
 	}
+	r.enqueueSessionWindowChange(ctx, id, start, end)
+	return nil
+}
+
+// UpdateSessionWindowWithUsage merges only passive observations. Use a single
+// row update so concurrent responses cannot interleave a cleared utilization
+// with a newer sample, or publish an intermediate account snapshot.
+func (r *accountRepository) UpdateSessionWindowWithUsage(ctx context.Context, id int64, start, end *time.Time, status string, usage map[string]any) error {
+	if scoped := r.accountTransactionScope(ctx); scoped != r {
+		return scoped.UpdateSessionWindowWithUsage(ctx, id, start, end, status, usage)
+	}
+	if len(usage) == 0 {
+		return r.UpdateSessionWindow(ctx, id, start, end, status)
+	}
+	for key := range usage {
+		if key != "session_window_utilization" && !strings.HasPrefix(key, "passive_usage_") {
+			return errors.New("unexpected non-usage field in session window update")
+		}
+	}
+	payload, err := json.Marshal(usage)
+	if err != nil {
+		return err
+	}
+	result, err := r.sql.ExecContext(ctx, `
+		UPDATE accounts SET
+			session_window_start = COALESCE($2, session_window_start),
+			session_window_end = COALESCE($3, session_window_end),
+			session_window_status = $4,
+			extra = COALESCE(extra, '{}'::jsonb) || $5::jsonb,
+			updated_at = NOW()
+		WHERE id = $1 AND deleted_at IS NULL`, id, start, end, status, string(payload))
+	if err != nil {
+		return err
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		return service.ErrAccountNotFound
+	}
+	r.enqueueSessionWindowChange(ctx, id, start, end)
+	if dbent.TxFromContext(ctx) == nil {
+		r.syncSchedulerAccountSnapshot(ctx, id)
+	}
+	return nil
+}
+
+func (r *accountRepository) enqueueSessionWindowChange(ctx context.Context, id int64, start, end *time.Time) {
 	// 触发调度器缓存更新（仅当窗口时间有变化时）
 	if start != nil || end != nil {
 		if err := enqueueSchedulerOutbox(ctx, r.sql, service.SchedulerOutboxEventAccountChanged, &id, nil, nil); err != nil {
 			logger.LegacyPrintf("repository.account", "[SchedulerOutbox] enqueue session window update failed: account=%d err=%v", id, err)
 		}
 	}
-	return nil
 }
 
 func (r *accountRepository) UpdateSessionWindowEnd(ctx context.Context, id int64, end time.Time) error {

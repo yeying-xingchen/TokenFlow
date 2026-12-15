@@ -5,7 +5,7 @@ package service
 // 镜像 openai_composite_pool_scheduling_test.go / composite_pool_contract_test.go
 // 的构造手法（fake repo/cache + credentials 携带 model_mapping / api_protocol /
 // api_base_urls）。覆盖：
-//   a. {anthropic, kimi(adaptive)} 双平台池按 priority/LRU 跨平台选中；
+//   a. {anthropic, ollama(adaptive)} 双平台池按 priority/LRU 跨平台选中；
 //   b. claim 门：候选平台内不 claim 模型的账号不被选（非池请求保持
 //      IsModelSupported 原语义）；
 //   c. sticky 命中池外 / 已不 claim 账号时被池成员门拦下，绑定不清；
@@ -166,24 +166,24 @@ func TestGenericCompositePool_SelectsAcrossPlatformsByPriorityAndLoad(t *testing
 	group := newGenericPoolTestGroup(groupID)
 	// 公开模型 my-model 由两个平台账号分别经显式映射 claim（claims 规则 A）。
 	model := "my-model"
-	pool := []string{PlatformAnthropic, PlatformKimi}
+	pool := []string{PlatformAnthropic, PlatformOllamaCloud}
 	ctx := genericPoolTestContext(pool)
 
-	build := func(anthropicPriority, kimiPriority int, anthropicUsed, kimiUsed *time.Time) *GatewayService {
+	build := func(anthropicPriority, ollamaPriority int, anthropicUsed, ollamaUsed *time.Time) *GatewayService {
 		anthropic := genericPoolTestAccount(44001, PlatformAnthropic, groupID, anthropicPriority,
 			map[string]any{"model_mapping": map[string]any{"my-model": "claude-sonnet-4-5"}}, nil)
-		kimi := genericPoolTestAccount(44002, PlatformKimi, groupID, kimiPriority,
+		ollama := genericPoolTestAccount(44002, PlatformOllamaCloud, groupID, ollamaPriority,
 			map[string]any{
-				"model_mapping": map[string]any{"my-model": "kimi-k3"},
+				"model_mapping": map[string]any{"my-model": "gpt-oss:120b"},
 				"api_protocol":  APIProtocolAdaptive,
 			}, nil)
 		anthropic.LastUsedAt = anthropicUsed
-		kimi.LastUsedAt = kimiUsed
-		svc, _ := newGenericPoolTestService([]Account{anthropic, kimi}, group, &compositePoolTestCache{}, nil)
+		ollama.LastUsedAt = ollamaUsed
+		svc, _ := newGenericPoolTestService([]Account{anthropic, ollama}, group, &compositePoolTestCache{}, nil)
 		return svc
 	}
 
-	// priority 更小者跨平台获胜：kimi(0) 压过 anthropic(5)。
+	// priority 更小者跨平台获胜：ollama(0) 压过 anthropic(5)。
 	selected, err := build(5, 0, nil, nil).SelectAccountForModelWithExclusions(ctx, &groupID, "", model, nil)
 	require.NoError(t, err)
 	require.EqualValues(t, 44002, selected.ID)
@@ -218,33 +218,33 @@ func TestGenericCompositePool_ClaimGateFiltersNonClaimingAccounts(t *testing.T) 
 	groupID := int64(41002)
 	group := newGenericPoolTestGroup(groupID)
 	model := "my-model"
-	pool := []string{PlatformAnthropic, PlatformKimi, PlatformZhipu}
+	pool := []string{PlatformAnthropic, PlatformOllamaCloud, PlatformCommandCode}
 	ctx := genericPoolTestContext(pool)
 
-	// zhipu 在候选池中但不 claim my-model（mapping 未命中）→ 被 claims 谓词过滤。
+	// commandCode 在候选池中但不 claim my-model（mapping 未命中）→ 被 claims 谓词过滤。
 	accounts := []Account{
 		genericPoolTestAccount(44101, PlatformAnthropic, groupID, 5,
 			map[string]any{"model_mapping": map[string]any{"my-model": "claude-sonnet-4-5"}}, nil),
-		genericPoolTestAccount(44102, PlatformKimi, groupID, 1,
-			map[string]any{"model_mapping": map[string]any{"my-model": "kimi-k3"}}, nil),
-		genericPoolTestAccount(44103, PlatformZhipu, groupID, 0,
-			map[string]any{"model_mapping": map[string]any{"other-model": "glm-5.2"}}, nil),
+		genericPoolTestAccount(44102, PlatformOllamaCloud, groupID, 1,
+			map[string]any{"model_mapping": map[string]any{"my-model": "gpt-oss:120b"}}, nil),
+		genericPoolTestAccount(44103, PlatformCommandCode, groupID, 0,
+			map[string]any{"model_mapping": map[string]any{"other-model": "openai/gpt-4.1-mini"}}, nil),
 	}
 	svc, _ := newGenericPoolTestService(accounts, group, &compositePoolTestCache{}, nil)
 
 	selected, err := svc.SelectAccountForModelWithExclusions(ctx, &groupID, "", model, nil)
 	require.NoError(t, err)
-	require.EqualValues(t, 44102, selected.ID, "最低 priority 的 zhipu 不 claim 模型，应由 claim 命中的 kimi 入选")
+	require.EqualValues(t, 44102, selected.ID, "最低 priority 的 commandCode 不 claim 模型，应由 claim 命中的 ollama 入选")
 
 	// 谓词直测：池请求用 claims（防 IsModelSupported 的 allow-all 冒领），非池请求
 	// 保持 IsModelSupported 原语义。
-	poolCtx := genericPoolTestContext([]string{PlatformKimi, PlatformZhipu})
-	// 空 mapping 的 kimi 账号对无关平台模型是 allow-all（旧语义），但 claims 规则 B
+	poolCtx := genericPoolTestContext([]string{PlatformCline, PlatformCommandCode})
+	// 空 mapping 的 Cline 账号对无关平台模型是 allow-all（旧语义），但 claims 规则 B
 	// 下 detector 平台不一致 → 池路径不得入选。
-	kimiEmpty := genericPoolTestAccount(44104, PlatformKimi, groupID, 0, nil, nil)
-	require.True(t, kimiEmpty.IsModelSupported("deepseek-chat"), "旧语义 allow-all 仍成立，池路径必须改用 claims 谓词")
-	require.False(t, svc.gatewaySchedulingModelSupported(poolCtx, &kimiEmpty, "deepseek-chat"))
-	require.True(t, svc.gatewaySchedulingModelSupported(context.Background(), &kimiEmpty, "deepseek-chat"))
+	clineEmpty := genericPoolTestAccount(44104, PlatformCline, groupID, 0, nil, nil)
+	require.True(t, clineEmpty.IsModelSupported("gpt-4.1-mini"), "旧语义 allow-all 仍成立，池路径必须改用 claims 谓词")
+	require.False(t, svc.gatewaySchedulingModelSupported(poolCtx, &clineEmpty, "gpt-4.1-mini"))
+	require.True(t, svc.gatewaySchedulingModelSupported(context.Background(), &clineEmpty, "gpt-4.1-mini"))
 	// 池内平台 + 显式 mapping 命中：claims 通过。
 	require.True(t, svc.gatewaySchedulingModelSupported(poolCtx, &accounts[2], "other-model"))
 }
@@ -256,16 +256,16 @@ func TestGenericCompositePool_StickyBlockedOutsidePoolOrClaimless(t *testing.T) 
 	group := newGenericPoolTestGroup(groupID)
 	sessionHash := "sessgenericpool01"
 	model := "my-model"
-	pool := []string{PlatformAnthropic, PlatformKimi}
+	pool := []string{PlatformAnthropic, PlatformOllamaCloud}
 	ctx := genericPoolTestContext(pool)
 
 	// 池外账号（openai）也声明 my-model：仅池成员门能拦下它。
 	accounts := []Account{
 		genericPoolTestAccount(44201, PlatformAnthropic, groupID, 0,
 			map[string]any{"model_mapping": map[string]any{"my-model": "claude-sonnet-4-5"}}, nil),
-		genericPoolTestAccount(44202, PlatformKimi, groupID, 0,
+		genericPoolTestAccount(44202, PlatformOllamaCloud, groupID, 0,
 			map[string]any{
-				"model_mapping": map[string]any{"my-model": "kimi-k3"},
+				"model_mapping": map[string]any{"my-model": "gpt-oss:120b"},
 				"api_protocol":  APIProtocolAdaptive,
 			}, nil),
 		genericPoolTestAccount(44203, PlatformOpenAI, groupID, 0,
@@ -286,7 +286,7 @@ func TestGenericCompositePool_StickyBlockedOutsidePoolOrClaimless(t *testing.T) 
 	require.EqualValues(t, 44201, bound)
 
 	// Case 2：绑定指向 anthropic，但账号 mapping 已不 claim my-model → sticky miss，
-	// 改选 claim 命中的池内账号（kimi）。
+	// 改选 claim 命中的池内账号（ollama）。
 	require.NoError(t, svc.BindStickySession(ctx, &groupID, sessionHash, 44201))
 	accounts[0].Credentials = map[string]any{"model_mapping": map[string]any{"other-model": "claude-sonnet-4-5"}}
 	selected, err = svc.SelectAccountForModelWithExclusions(ctx, &groupID, sessionHash, model, nil)
@@ -301,15 +301,15 @@ func TestGenericCompositePool_FailoverExcludesFailedAccountAndSticksToNewPlatfor
 	group := newGenericPoolTestGroup(groupID)
 	sessionHash := "sessgenericpool02"
 	model := "my-model"
-	pool := []string{PlatformAnthropic, PlatformKimi}
+	pool := []string{PlatformAnthropic, PlatformOllamaCloud}
 	ctx := genericPoolTestContext(pool)
 
 	accounts := []Account{
 		genericPoolTestAccount(44301, PlatformAnthropic, groupID, 0,
 			map[string]any{"model_mapping": map[string]any{"my-model": "claude-sonnet-4-5"}}, nil),
-		genericPoolTestAccount(44302, PlatformKimi, groupID, 0,
+		genericPoolTestAccount(44302, PlatformOllamaCloud, groupID, 0,
 			map[string]any{
-				"model_mapping": map[string]any{"my-model": "kimi-k3"},
+				"model_mapping": map[string]any{"my-model": "gpt-oss:120b"},
 				"api_protocol":  APIProtocolAdaptive,
 			}, nil),
 	}
@@ -320,7 +320,7 @@ func TestGenericCompositePool_FailoverExcludesFailedAccountAndSticksToNewPlatfor
 	require.NoError(t, err)
 	require.EqualValues(t, 44301, first.ID)
 
-	// 排除失败账号后跨平台选中 kimi，并更新同组绑定。
+	// 排除失败账号后跨平台选中 ollama，并更新同组绑定。
 	excluded := map[int64]struct{}{44301: {}}
 	second, err := svc.SelectAccountForModelWithExclusions(ctx, &groupID, sessionHash, model, excluded)
 	require.NoError(t, err)
@@ -342,7 +342,7 @@ func TestGenericCompositePool_LoadAwareSelectsAcrossPlatforms(t *testing.T) {
 	groupID := int64(41005)
 	group := newGenericPoolTestGroup(groupID)
 	model := "my-model"
-	pool := []string{PlatformAnthropic, PlatformKimi}
+	pool := []string{PlatformAnthropic, PlatformOllamaCloud}
 	ctx := genericPoolTestContext(pool)
 
 	cfg := &config.Config{}
@@ -350,9 +350,9 @@ func TestGenericCompositePool_LoadAwareSelectsAcrossPlatforms(t *testing.T) {
 	accounts := []Account{
 		genericPoolTestAccount(44401, PlatformAnthropic, groupID, 5,
 			map[string]any{"model_mapping": map[string]any{"my-model": "claude-sonnet-4-5"}}, nil),
-		genericPoolTestAccount(44402, PlatformKimi, groupID, 0,
+		genericPoolTestAccount(44402, PlatformOllamaCloud, groupID, 0,
 			map[string]any{
-				"model_mapping": map[string]any{"my-model": "kimi-k3"},
+				"model_mapping": map[string]any{"my-model": "gpt-oss:120b"},
 				"api_protocol":  APIProtocolAdaptive,
 			}, nil),
 	}
@@ -362,7 +362,7 @@ func TestGenericCompositePool_LoadAwareSelectsAcrossPlatforms(t *testing.T) {
 	selection, err := svc.SelectAccountWithLoadAwareness(ctx, &groupID, "", model, nil, "", 0)
 	require.NoError(t, err)
 	require.NotNil(t, selection)
-	require.EqualValues(t, 44402, selection.Account.ID, "priority 更小的 kimi 跨平台获胜，resolvePlatform 池分支不再报 candidate pool 错误")
+	require.EqualValues(t, 44402, selection.Account.ID, "priority 更小的 ollama 跨平台获胜，resolvePlatform 池分支不再报 candidate pool 错误")
 
 	// sticky 命中池内账号时正常复检通过。
 	sessionHash := "sessgenericpool05"
@@ -457,16 +457,16 @@ func TestGenericCompositePool_ResolvedPlatformPinBeatsPool(t *testing.T) {
 	accounts := []Account{
 		genericPoolTestAccount(44501, PlatformAnthropic, groupID, 0,
 			map[string]any{"model_mapping": map[string]any{"my-model": "claude-sonnet-4-5"}}, nil),
-		genericPoolTestAccount(44502, PlatformKimi, groupID, 5,
+		genericPoolTestAccount(44502, PlatformOllamaCloud, groupID, 5,
 			map[string]any{
-				"model_mapping": map[string]any{"my-model": "kimi-k3"},
+				"model_mapping": map[string]any{"my-model": "gpt-oss:120b"},
 				"api_protocol":  APIProtocolAdaptive,
 			}, nil),
 	}
 	svc, _ := newGenericPoolTestService(accounts, group, &compositePoolTestCache{}, nil)
 
-	// pin 到 kimi：即便 anthropic priority 更高也按单平台旧行为选中 kimi。
-	pinnedCtx := WithResolvedTargetPlatform(genericPoolTestContext([]string{PlatformAnthropic, PlatformKimi}), PlatformKimi)
+	// pin 到 ollama：即便 anthropic priority 更高也按单平台旧行为选中 ollama。
+	pinnedCtx := WithResolvedTargetPlatform(genericPoolTestContext([]string{PlatformAnthropic, PlatformOllamaCloud}), PlatformOllamaCloud)
 	selected, err := svc.SelectAccountForModelWithExclusions(pinnedCtx, &groupID, "", model, nil)
 	require.NoError(t, err)
 	require.EqualValues(t, 44502, selected.ID)
@@ -475,15 +475,15 @@ func TestGenericCompositePool_ResolvedPlatformPinBeatsPool(t *testing.T) {
 // ---- f. 池谓词契约：servable / countable / pin 判定 ----
 
 func TestCompositeGenericPoolPredicates(t *testing.T) {
-	poolCtx := genericPoolTestContext([]string{PlatformAnthropic, PlatformKimi, PlatformOpenAI})
+	poolCtx := genericPoolTestContext([]string{PlatformAnthropic, PlatformOllamaCloud, PlatformOpenAI})
 
 	anthropicNative := genericPoolTestAccount(1, PlatformAnthropic, 7, 0, nil, nil)
 	anthropicOAuth := Account{ID: 2, Platform: PlatformAnthropic, Type: AccountTypeOAuth, Status: StatusActive, Schedulable: true}
-	kimiAdaptive := genericPoolTestAccount(3, PlatformKimi, 7, 0,
+	ollamaAdaptive := genericPoolTestAccount(3, PlatformOllamaCloud, 7, 0,
 		map[string]any{"api_protocol": APIProtocolAdaptive}, nil)
-	kimiChat := genericPoolTestAccount(4, PlatformKimi, 7, 0,
+	ollamaChat := genericPoolTestAccount(4, PlatformOllamaCloud, 7, 0,
 		map[string]any{"api_protocol": APIProtocolChatCompletions}, nil)
-	zhipuAnthropic := genericPoolTestAccount(5, PlatformZhipu, 7, 0,
+	commandCodeAnthropic := genericPoolTestAccount(5, PlatformCommandCode, 7, 0,
 		map[string]any{"api_protocol": APIProtocolAnthropic}, nil)
 	openai := genericPoolTestAccount(6, PlatformOpenAI, 7, 0, nil, nil)
 	gemini := Account{ID: 7, Platform: PlatformGemini, Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true}
@@ -493,46 +493,46 @@ func TestCompositeGenericPoolPredicates(t *testing.T) {
 	// antigravity / OpenAI 兼容（委派）均可入池。
 	require.True(t, genericCompositePoolAccountServable(&anthropicNative))
 	require.True(t, genericCompositePoolAccountServable(&anthropicOAuth))
-	require.True(t, genericCompositePoolAccountServable(&kimiAdaptive))
-	require.True(t, genericCompositePoolAccountServable(&zhipuAnthropic))
-	require.True(t, genericCompositePoolAccountServable(&kimiChat), "纯 OpenAI 协议国产账号由 handler 委派转发，池成员资格保留")
+	require.True(t, genericCompositePoolAccountServable(&ollamaAdaptive))
+	require.True(t, genericCompositePoolAccountServable(&commandCodeAnthropic))
+	require.True(t, genericCompositePoolAccountServable(&ollamaChat), "纯 OpenAI 协议账号由 handler 委派转发，池成员资格保留")
 	require.True(t, genericCompositePoolAccountServable(&openai))
 	require.True(t, genericCompositePoolAccountServable(&gemini))
 	require.True(t, genericCompositePoolAccountServable(&antigravity))
 
 	// 非 APIKey 的多协议账号（异常配置）：generic Forward 不用协议化 base、回落官方
 	// api.anthropic.com，入池会把自身凭据发往 Anthropic，不可服务。
-	zhipuAnthropicOAuth := zhipuAnthropic
-	zhipuAnthropicOAuth.Type = AccountTypeOAuth
-	require.False(t, genericCompositePoolAccountServable(&zhipuAnthropicOAuth))
-	kimiAdaptiveOAuth := kimiAdaptive
-	kimiAdaptiveOAuth.Type = AccountTypeOAuth
-	require.False(t, genericCompositePoolAccountServable(&kimiAdaptiveOAuth))
+	commandCodeAnthropicOAuth := commandCodeAnthropic
+	commandCodeAnthropicOAuth.Type = AccountTypeOAuth
+	require.False(t, genericCompositePoolAccountServable(&commandCodeAnthropicOAuth))
+	ollamaAdaptiveOAuth := ollamaAdaptive
+	ollamaAdaptiveOAuth.Type = AccountTypeOAuth
+	require.False(t, genericCompositePoolAccountServable(&ollamaAdaptiveOAuth))
 
 	// 池成员资格：平台 ∈ 候选池为准；池外平台一律拒绝。
-	require.True(t, genericCompositePoolAllowsAccount(poolCtx, &kimiAdaptive))
+	require.True(t, genericCompositePoolAllowsAccount(poolCtx, &ollamaAdaptive))
 	require.True(t, genericCompositePoolAllowsAccount(poolCtx, &anthropicNative))
 	require.True(t, genericCompositePoolAllowsAccount(poolCtx, &openai))
 	require.False(t, genericCompositePoolAllowsAccount(poolCtx, &gemini), "gemini 不在候选池")
-	require.False(t, genericCompositePoolAllowsAccount(context.Background(), &kimiAdaptive), "无池恒 false")
+	require.False(t, genericCompositePoolAllowsAccount(context.Background(), &ollamaAdaptive), "无池恒 false")
 	deniedCtx := WithCompositePoolDeniedPlatforms(poolCtx, []string{PlatformOpenAI})
 	require.False(t, genericCompositePoolAllowsAccount(deniedCtx, &openai), "被 deny 的平台整平台排除（含 sticky 复检）")
 	require.True(t, genericCompositePoolAllowsAccount(deniedCtx, &anthropicNative))
 
 	// countable：anthropic 原生 / anthropic-协议 / adaptive / gemini / antigravity
-	// 可计数；纯 OpenAI 族（chat_completions 国产 / openai）不算。
+	// 可计数；纯 OpenAI 族（chat_completions / openai）不算。
 	require.True(t, GenericCompositePoolCountableAccount(&anthropicNative))
 	require.True(t, GenericCompositePoolCountableAccount(&anthropicOAuth))
-	require.True(t, GenericCompositePoolCountableAccount(&kimiAdaptive))
-	require.True(t, GenericCompositePoolCountableAccount(&zhipuAnthropic))
+	require.True(t, GenericCompositePoolCountableAccount(&ollamaAdaptive))
+	require.True(t, GenericCompositePoolCountableAccount(&commandCodeAnthropic))
 	require.True(t, GenericCompositePoolCountableAccount(&gemini))
 	require.True(t, GenericCompositePoolCountableAccount(&antigravity))
-	require.False(t, GenericCompositePoolCountableAccount(&kimiChat))
+	require.False(t, GenericCompositePoolCountableAccount(&ollamaChat))
 	require.False(t, GenericCompositePoolCountableAccount(&openai))
 
 	// 池激活判定：resolved 平台优先于池；无池恒 false。
 	require.True(t, GenericCompositePoolActive(poolCtx))
-	require.False(t, GenericCompositePoolActive(WithResolvedTargetPlatform(poolCtx, PlatformKimi)))
+	require.False(t, GenericCompositePoolActive(WithResolvedTargetPlatform(poolCtx, PlatformOllamaCloud)))
 	require.False(t, GenericCompositePoolActive(context.Background()))
 }
 
@@ -567,7 +567,7 @@ func TestAnthropicProtocolUpstreamTargetURL_AdaptiveAndAnthropicProtocolNoBeta(t
 	body := []byte(`{"model":"claude-sonnet-4-5","max_tokens":100}`)
 
 	build := func(credentials map[string]any, extra map[string]any) (*http.Request, error) {
-		account := newAdaptiveAnthropicBaseAccount(46001, PlatformKimi, credentials, extra)
+		account := newAdaptiveAnthropicBaseAccount(46001, PlatformOllamaCloud, credentials, extra)
 		c, _ := newForwardTestContext()
 		req, _, err := svc.buildUpstreamRequest(context.Background(), c, account, body, "upstream-key", "apikey", "claude-sonnet-4-5", false, false)
 		return req, err
@@ -582,7 +582,7 @@ func TestAnthropicProtocolUpstreamTargetURL_AdaptiveAndAnthropicProtocolNoBeta(t
 	require.NoError(t, err)
 	require.Equal(t, upstreamURL+"/v1/messages", req.URL.String())
 	require.Empty(t, req.URL.RawQuery)
-	require.Equal(t, "upstream-key", req.Header.Get("x-api-key"), "Kimi 默认保持 x-api-key 认证")
+	require.Equal(t, "upstream-key", req.Header.Get("x-api-key"), "自定义上游默认保持 x-api-key 认证")
 	require.Empty(t, req.Header.Get("Authorization"))
 
 	// adaptive + opt-in Bearer：认证仍与同一 base 同源。
@@ -607,15 +607,15 @@ func TestAnthropicProtocolUpstreamTargetURL_AdaptiveAndAnthropicProtocolNoBeta(t
 	require.Empty(t, req.URL.RawQuery)
 
 	// 协议化 base 指向 ollama.com：clamp 与认证判定同源（Bearer + max_tokens 压到 cap）。
-	ollamaBody, _ := sjson.SetBytes(body, "model", "deepseek-v4")
+	ollamaBody, _ := sjson.SetBytes(body, "model", "gpt-oss:120b")
 	ollamaBody, _ = sjson.SetBytes(ollamaBody, "max_tokens", 200000)
-	account := newAdaptiveAnthropicBaseAccount(46002, PlatformDeepseek, map[string]any{
+	account := newAdaptiveAnthropicBaseAccount(46002, PlatformCommandCode, map[string]any{
 		"api_key":       "upstream-key",
 		"api_protocol":  APIProtocolAdaptive,
 		"api_base_urls": map[string]any{"anthropic": "https://ollama.com"},
 	}, nil)
 	c, _ := newForwardTestContext()
-	req, wireBody, err := svc.buildUpstreamRequest(context.Background(), c, account, ollamaBody, "upstream-key", "apikey", "deepseek-v4", false, false)
+	req, wireBody, err := svc.buildUpstreamRequest(context.Background(), c, account, ollamaBody, "upstream-key", "apikey", "gpt-oss:120b", false, false)
 	require.NoError(t, err)
 	require.Equal(t, "https://ollama.com/v1/messages", req.URL.String())
 	require.Empty(t, req.URL.RawQuery)
@@ -660,7 +660,7 @@ func TestAnthropicProtocolUpstreamTargetURL_ClassicAnthropicKeepsBeta(t *testing
 
 	// count_tokens 协议化 base：{base}/v1/messages/count_tokens，无 beta 参数，
 	// 认证与同一 base 同源（opt-in Bearer）。
-	adaptiveAccount := newAdaptiveAnthropicBaseAccount(46004, PlatformKimi, map[string]any{
+	adaptiveAccount := newAdaptiveAnthropicBaseAccount(46004, PlatformOllamaCloud, map[string]any{
 		"api_key":       "upstream-key",
 		"api_protocol":  APIProtocolAdaptive,
 		"api_base_urls": map[string]any{"anthropic": upstreamURL},

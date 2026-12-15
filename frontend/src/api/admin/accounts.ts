@@ -3,6 +3,7 @@
  * Handles AI platform account management for administrators
  */
 
+import { isAvailableModel } from '@/constants/retiredModels'
 import { apiClient } from '../client'
 import type { OpenAIReferralRefreshResult, OpenAIReferralSendResult } from '@/types/openaiReferrals'
 import type {
@@ -605,7 +606,7 @@ export async function setSchedulable(id: number, schedulable: boolean): Promise<
  */
 export async function getAvailableModels(id: number): Promise<ClaudeModel[]> {
   const { data } = await apiClient.get<ClaudeModel[]>(`/admin/accounts/${id}/models`)
-  return data
+  return (data ?? []).filter(model => isAvailableModel(model.id))
 }
 
 export interface SyncUpstreamModelsResult {
@@ -634,6 +635,14 @@ export interface UpstreamModelMetadata {
   max_output_tokens?: number
 }
 
+function availableUpstreamModels(data: SyncUpstreamModelsResult): SyncUpstreamModelsResult {
+  const models = (data.models ?? []).filter(isAvailableModel)
+  if (!data.metadata) return { ...data, models }
+  const metadata = Object.fromEntries(Object.entries(data.metadata)
+    .filter(([id, entry]) => isAvailableModel(id) && isAvailableModel(entry.id)))
+  return { ...data, models, metadata }
+}
+
 /**
  * Sync live supported models from the account's upstream model-list endpoint
  * @param id - Account ID
@@ -641,7 +650,7 @@ export interface UpstreamModelMetadata {
  */
 export async function syncUpstreamModels(id: number): Promise<SyncUpstreamModelsResult> {
   const { data } = await apiClient.post<SyncUpstreamModelsResult>(`/admin/accounts/${id}/models/sync-upstream`)
-  return data
+  return availableUpstreamModels(data)
 }
 
 export interface SyncUpstreamPreviewParams {
@@ -659,7 +668,7 @@ export interface SyncUpstreamPreviewParams {
  */
 export async function syncUpstreamModelsPreview(params: SyncUpstreamPreviewParams): Promise<SyncUpstreamModelsResult> {
   const { data } = await apiClient.post<SyncUpstreamModelsResult>('/admin/accounts/models/sync-upstream-preview', params)
-  return data
+  return availableUpstreamModels(data)
 }
 
 export interface CRSPreviewAccount {

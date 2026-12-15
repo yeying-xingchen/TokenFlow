@@ -1,6 +1,6 @@
 package service
 
-// 国产供应商 Anthropic 协议账号的 CC 入站反向路径。
+// 多协议供应商 Anthropic 协议账号的 CC 入站反向路径。
 //
 // 客户端说 OpenAI Chat Completions、上游是供应商原生 Anthropic 端点
 // （api_protocol=anthropic）时的交叉组合：请求 CC→Responses→Anthropic 转换，
@@ -46,7 +46,7 @@ func (s *OpenAIGatewayService) forwardChatCompletionsViaNativeAnthropic(
 
 	// 1. Parse Chat Completions request
 	var ccReq apicompat.ChatCompletionsRequest
-	if err := parseChatRequestForBridge(body, account.Platform, &ccReq); err != nil {
+	if err := json.Unmarshal(body, &ccReq); err != nil {
 		writeChatCompletionsError(c, http.StatusBadRequest, "invalid_request_error", "Failed to parse request body")
 		return nil, fmt.Errorf("parse chat completions request: %w", err)
 	}

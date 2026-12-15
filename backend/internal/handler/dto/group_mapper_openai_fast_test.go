@@ -8,6 +8,16 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestGroupMapperExposesCodexTicketPreferenceOnlyToAdmins(t *testing.T) {
+	group := &service.Group{Platform: service.PlatformOpenAI, CodexTicketEnabled: true}
+	userJSON, err := json.Marshal(GroupFromService(group))
+	require.NoError(t, err)
+	require.NotContains(t, string(userJSON), "codex_ticket_enabled")
+	adminJSON, err := json.Marshal(GroupFromServiceAdmin(group))
+	require.NoError(t, err)
+	require.Contains(t, string(adminJSON), `"codex_ticket_enabled":true`)
+}
+
 func TestGroupMapperExposesForceOpenAIFastOnlyToAdmins(t *testing.T) {
 	group := &service.Group{
 		ID: 7, Name: "fast", Platform: service.PlatformOpenAI, Status: service.StatusActive, ForceOpenAIFast: true, FreeOpenAIFast: true,

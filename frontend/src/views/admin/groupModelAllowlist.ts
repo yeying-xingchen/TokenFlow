@@ -1,3 +1,5 @@
+import { isAvailableModel } from '@/constants/retiredModels'
+
 export interface ModelAllowlistConfig {
   enabled: boolean
   models: string[]
@@ -15,7 +17,7 @@ export interface ModelAllowlistState {
 }
 
 // 自定义条目校验错误码，由视图映射为 i18n 提示。
-export type ModelAllowlistAddError = 'empty' | 'duplicate'
+export type ModelAllowlistAddError = 'empty' | 'duplicate' | 'retired'
 
 export const createModelAllowlistState = (
   config?: Partial<ModelAllowlistConfig> | null,
@@ -38,7 +40,7 @@ export const setModelAllowlistCandidates = (
   state: ModelAllowlistState,
   candidates: string[],
 ) => {
-  const normalizedCandidates = normalizeModels(candidates)
+  const normalizedCandidates = normalizeModels(candidates).filter(isAvailableModel)
   const currentSelected = new Set(
     state.items.filter(item => item.selected).map(item => item.id),
   )
@@ -114,6 +116,9 @@ export const addCustomModelAllowlistItem = (
   const entry = raw.trim()
   if (!entry) {
     return 'empty'
+  }
+  if (!isAvailableModel(entry)) {
+    return 'retired'
   }
   if (
     state.items.some(item => item.id.toLowerCase() === entry.toLowerCase()) ||

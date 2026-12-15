@@ -1,6 +1,6 @@
 package service
 
-// CN 供应商探测端点 URL 安全策略回归测试（review B4）：
+// 聚合商探测端点 URL 安全策略回归测试（review B4）：
 // 配额/余额探测不得绕过 security.url_allowlist——base_url 衍生的探测端点
 // 必须先过运营者策略，被拒绝时不得发起任何上游请求（API key 不出站）。
 
@@ -28,12 +28,12 @@ func cnProbeAllowlistConfig(hosts ...string) *config.Config {
 }
 
 func TestCNValidateProbeURL_AllowlistPolicy(t *testing.T) {
-	cfg := cnProbeAllowlistConfig("api.moonshot.cn", "api.deepseek.com")
+	cfg := cnProbeAllowlistConfig("opencode.ai", clineAPIHost)
 
 	// 白名单内主机放行（保留完整路径）。
-	ok, err := cnValidateProbeURL(cfg, "https://api.moonshot.cn/v1/users/me/balance")
+	ok, err := cnValidateProbeURL(cfg, "https://opencode.ai/zen/go/v1/usage")
 	require.NoError(t, err)
-	require.Equal(t, "https://api.moonshot.cn/v1/users/me/balance", ok)
+	require.Equal(t, "https://opencode.ai/zen/go/v1/usage", ok)
 
 	// 白名单外主机拒绝。
 	_, err = cnValidateProbeURL(cfg, "https://relay.attacker.example/v1/usages")
@@ -76,15 +76,15 @@ func (r *fakeCNProbeAccountRepo) GetByID(ctx context.Context, id int64) (*Accoun
 
 func TestCNProviderQuotaService_RejectsURLBlockedByPolicy(t *testing.T) {
 	repo := &fakeCNProbeAccountRepo{account: &Account{
-		ID: 1, Platform: PlatformKimi, Type: AccountTypeAPIKey, Status: StatusActive,
+		ID: 1, Platform: PlatformOpenCodeGo, Type: AccountTypeAPIKey, Status: StatusActive,
 		Credentials: map[string]any{
-			"account_mode": "coding",
+			"account_mode": AccountModeGo,
 			"api_key":      "sk-test",
-			"base_url":     "https://api.kimi.ai/coding/v1",
+			"base_url":     "https://relay.example.com/zen/go/v1",
 		},
 	}}
 	upstream := &recordingHTTPUpstream{}
-	svc := NewCNProviderQuotaService(repo, nil, upstream, cnProbeAllowlistConfig("api.kimi.com"))
+	svc := NewCNProviderQuotaService(repo, nil, upstream, cnProbeAllowlistConfig("opencode.ai"))
 
 	_, err := svc.QueryUsage(context.Background(), 1)
 	require.Error(t, err)
@@ -92,91 +92,73 @@ func TestCNProviderQuotaService_RejectsURLBlockedByPolicy(t *testing.T) {
 	require.Zero(t, upstream.calls, "probe must not issue any upstream request when URL policy rejects the target")
 }
 
-func TestCNProviderQuotaService_RejectsSpoofedKimiURL(t *testing.T) {
-	repo := &fakeCNProbeAccountRepo{account: &Account{
-		ID: 1, Platform: PlatformKimi, Type: AccountTypeAPIKey,
-		Credentials: map[string]any{
-			"account_mode": AccountModeCoding,
-			"api_key":      "test-only-placeholder",
-			"base_url":     "https://relay.attacker.example/api.kimi.com/coding",
-		},
-	}}
-	upstream := &recordingHTTPUpstream{}
-	svc := NewCNProviderQuotaService(repo, nil, upstream, nil)
-	_, err := svc.QueryUsage(context.Background(), 1)
-	require.ErrorContains(t, err, "CN_QUOTA_NOT_CODING_PLAN")
-	require.Zero(t, upstream.calls)
-}
-
-type kimiQuotaTestRepo struct {
+type openCodeQuotaTestRepo struct {
 	fakeCNProbeAccountRepo
 	updates map[string]any
 }
 
-func (r *kimiQuotaTestRepo) UpdateExtra(ctx context.Context, id int64, updates map[string]any) error {
+func (r *openCodeQuotaTestRepo) UpdateExtra(ctx context.Context, id int64, updates map[string]any) error {
 	r.updates = updates
 	return nil
 }
 
-type kimiQuotaTestUpstream struct {
+type openCodeQuotaTestUpstream struct {
 	recordingHTTPUpstream
 	request *http.Request
 }
 
-func (u *kimiQuotaTestUpstream) Do(req *http.Request, proxyURL string, accountID int64, accountConcurrency int) (*http.Response, error) {
+func (u *openCodeQuotaTestUpstream) Do(req *http.Request, proxyURL string, accountID int64, accountConcurrency int) (*http.Response, error) {
 	u.calls++
 	u.request = req
 	return &http.Response{
 		StatusCode: http.StatusOK,
-		Body:       io.NopCloser(strings.NewReader(`{"limits":[{"detail":{"limit":100,"remaining":75}}],"usage":{"limit":1000,"remaining":800}}`)),
+		Body:       io.NopCloser(strings.NewReader(`{"usage":{"rolling":{"percent":25},"weekly":{"percent":20}}}`)),
 	}, nil
 }
 
-func TestCNProviderQuotaService_KimiOfficialHosts(t *testing.T) {
-	for _, host := range []string{"api.kimi.com", "api.kimi.ai"} {
-		for _, path := range []string{"/coding", "/coding/", "/coding/v1", "/coding/v1/"} {
-			t.Run(host+path, func(t *testing.T) {
-				repo := &kimiQuotaTestRepo{fakeCNProbeAccountRepo: fakeCNProbeAccountRepo{account: &Account{
-					ID: 1, Platform: PlatformKimi, Type: AccountTypeAPIKey,
-					Credentials: map[string]any{
-						"account_mode": AccountModeCoding,
-						"api_key":      "test-only-placeholder",
-						"base_url":     "https://" + host + path,
-					},
-				}}}
-				upstream := &kimiQuotaTestUpstream{}
-				svc := NewCNProviderQuotaService(repo, nil, upstream, cnProbeAllowlistConfig(host))
-				result, err := svc.QueryUsage(context.Background(), 1)
-				require.NoError(t, err)
-				require.True(t, result.Success)
-				require.True(t, result.CredentialValid)
-				require.True(t, result.Persisted)
-				require.Equal(t, PlatformKimi, result.Provider)
-				require.Len(t, result.Tiers, 2)
-				require.Equal(t, float64(25), result.Tiers[0].UsedPercent)
-				require.Equal(t, float64(20), result.Tiers[1].UsedPercent)
-				require.Equal(t, float64(25), repo.updates["kimi_5h_used_percent"])
-				require.Equal(t, 1, upstream.calls)
-				require.Equal(t, http.MethodGet, upstream.request.Method)
-				require.Equal(t, "https://"+host+"/coding/v1/usages", upstream.request.URL.String())
-				require.Equal(t, "Bearer test-only-placeholder", upstream.request.Header.Get("Authorization"))
-			})
-		}
+func TestCNProviderQuotaService_OpenCodeGoOfficialHost(t *testing.T) {
+	const host = "opencode.ai"
+	for _, path := range []string{"/zen/go", "/zen/go/", "/zen/go/v1", "/zen/go/v1/"} {
+		t.Run(host+path, func(t *testing.T) {
+			repo := &openCodeQuotaTestRepo{fakeCNProbeAccountRepo: fakeCNProbeAccountRepo{account: &Account{
+				ID: 1, Platform: PlatformOpenCodeGo, Type: AccountTypeAPIKey,
+				Credentials: map[string]any{
+					"account_mode": AccountModeGo,
+					"api_key":      "test-only-placeholder",
+					"base_url":     "https://" + host + path,
+				},
+			}}}
+			upstream := &openCodeQuotaTestUpstream{}
+			svc := NewCNProviderQuotaService(repo, nil, upstream, cnProbeAllowlistConfig(host))
+			result, err := svc.QueryUsage(context.Background(), 1)
+			require.NoError(t, err)
+			require.True(t, result.Success)
+			require.True(t, result.CredentialValid)
+			require.True(t, result.Persisted)
+			require.Equal(t, PlatformOpenCodeGo, result.Provider)
+			require.Len(t, result.Tiers, 2)
+			require.Equal(t, float64(25), result.Tiers[0].UsedPercent)
+			require.Equal(t, float64(20), result.Tiers[1].UsedPercent)
+			require.Equal(t, float64(25), repo.updates["opencode_go_5h_used_percent"])
+			require.Equal(t, 1, upstream.calls)
+			require.Equal(t, http.MethodGet, upstream.request.Method)
+			require.Equal(t, "https://"+host+"/zen/go/v1/usage", upstream.request.URL.String())
+			require.Equal(t, "Bearer test-only-placeholder", upstream.request.Header.Get("Authorization"))
+		})
 	}
 }
 
-// deepseek payg 账号自定义 base_url → 余额端点落在中转主机上，必须先过策略。
+// Cline 余额查询须通过全局 URL 策略。
 func TestCNProviderBalanceService_RejectsURLBlockedByPolicy(t *testing.T) {
 	repo := &fakeCNProbeAccountRepo{account: &Account{
-		ID: 2, Platform: PlatformDeepseek, Type: AccountTypeAPIKey, Status: StatusActive,
+		ID: 2, Platform: PlatformCline, Type: AccountTypeAPIKey, Status: StatusActive,
 		Credentials: map[string]any{
 			"account_mode": "payg",
 			"api_key":      "sk-test",
-			"base_url":     "https://relay.attacker.example",
 		},
 	}}
 	upstream := &recordingHTTPUpstream{}
-	svc := NewCNProviderBalanceService(repo, nil, upstream, cnProbeAllowlistConfig("api.deepseek.com"))
+	svc := NewCNProviderBalanceService(repo, nil, upstream, cnProbeAllowlistConfig("example.com"))
 
 	_, err := svc.QueryBalance(context.Background(), 2)
 	require.Error(t, err)
@@ -188,14 +170,14 @@ func TestCNProviderBalanceService_RejectsURLBlockedByPolicy(t *testing.T) {
 // httpUpstream 层即视为通过校验，不发真实网络）。
 func TestCNProviderBalanceService_OfficialHostPassesValidation(t *testing.T) {
 	repo := &fakeCNProbeAccountRepo{account: &Account{
-		ID: 3, Platform: PlatformDeepseek, Type: AccountTypeAPIKey, Status: StatusActive,
+		ID: 3, Platform: PlatformCline, Type: AccountTypeAPIKey, Status: StatusActive,
 		Credentials: map[string]any{
 			"account_mode": "payg",
 			"api_key":      "sk-test",
 		},
 	}}
 	upstream := &recordingHTTPUpstream{}
-	svc := NewCNProviderBalanceService(repo, nil, upstream, cnProbeAllowlistConfig("api.deepseek.com"))
+	svc := NewCNProviderBalanceService(repo, nil, upstream, cnProbeAllowlistConfig(clineAPIHost))
 
 	_, _ = svc.QueryBalance(context.Background(), 3)
 	require.Equal(t, 1, upstream.calls, "official host must pass URL policy and reach the upstream layer")

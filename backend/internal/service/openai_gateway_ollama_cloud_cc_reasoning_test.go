@@ -165,12 +165,12 @@ func TestRawChatCompletionsReasoningCompatOptIn(t *testing.T) {
 	t.Run("opted in", func(t *testing.T) {
 		t.Parallel()
 		account := selfHostedRawChatCompletionsTestAccount(map[string]any{OpenAIChatReasoningContentExtraKey: true})
-		require.True(t, rawChatCompletionsReasoningCompatEnabled(account, "deepseek-v4.1-flash"))
-		require.Equal(t, "prev", gjson.GetBytes(applyRawChatCompletionsReasoningCompatRequest(account, "deepseek-v4.1-flash", reqBody), "messages.0.reasoning").String())
-		resp := applyRawChatCompletionsReasoningCompatResponse(account, "deepseek-v4.1-flash", respBody)
+		require.True(t, rawChatCompletionsReasoningCompatEnabled(account, "gpt-oss-120b"))
+		require.Equal(t, "prev", gjson.GetBytes(applyRawChatCompletionsReasoningCompatRequest(account, "gpt-oss-120b", reqBody), "messages.0.reasoning").String())
+		resp := applyRawChatCompletionsReasoningCompatResponse(account, "gpt-oss-120b", respBody)
 		require.Equal(t, "abc", gjson.GetBytes(resp, "choices.0.message.reasoning").String())
 		require.Equal(t, "abc", gjson.GetBytes(resp, "choices.0.message.reasoning_content").String())
-		line := applyRawChatCompletionsReasoningCompatSSELine(account, "deepseek-v4.1-flash", sseLine)
+		line := applyRawChatCompletionsReasoningCompatSSELine(account, "gpt-oss-120b", sseLine)
 		require.Equal(t, "abc", gjson.Get(strings.TrimPrefix(line, "data: "), "choices.0.delta.reasoning_content").String())
 	})
 
@@ -185,10 +185,10 @@ func TestRawChatCompletionsReasoningCompatOptIn(t *testing.T) {
 	for name, account := range disabled {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			require.False(t, rawChatCompletionsReasoningCompatEnabled(account, "deepseek-v4.1-flash"))
-			require.Equal(t, reqBody, applyRawChatCompletionsReasoningCompatRequest(account, "deepseek-v4.1-flash", reqBody))
-			require.Equal(t, respBody, applyRawChatCompletionsReasoningCompatResponse(account, "deepseek-v4.1-flash", respBody))
-			require.Equal(t, sseLine, applyRawChatCompletionsReasoningCompatSSELine(account, "deepseek-v4.1-flash", sseLine))
+			require.False(t, rawChatCompletionsReasoningCompatEnabled(account, "gpt-oss-120b"))
+			require.Equal(t, reqBody, applyRawChatCompletionsReasoningCompatRequest(account, "gpt-oss-120b", reqBody))
+			require.Equal(t, respBody, applyRawChatCompletionsReasoningCompatResponse(account, "gpt-oss-120b", respBody))
+			require.Equal(t, sseLine, applyRawChatCompletionsReasoningCompatSSELine(account, "gpt-oss-120b", sseLine))
 		})
 	}
 }
@@ -196,20 +196,20 @@ func TestRawChatCompletionsReasoningCompatOptIn(t *testing.T) {
 func TestForwardAsRawChatCompletions_OllamaCloudReasoningAliasStreaming(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
-	body := []byte(`{"model":"deepseek-v4-pro","messages":[{"role":"user","content":"hello"}],"stream":true}`)
+	body := []byte(`{"model":"gpt-oss:120b-cloud","messages":[{"role":"user","content":"hello"}],"stream":true}`)
 	rec := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(rec)
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(body))
 	c.Request.Header.Set("Content-Type", "application/json")
 
 	upstreamBody := strings.Join([]string{
-		`data: {"id":"chatcmpl_ollama","object":"chat.completion.chunk","model":"deepseek-v4-pro","choices":[{"index":0,"delta":{"role":"assistant"},"finish_reason":null}]}`,
+		`data: {"id":"chatcmpl_ollama","object":"chat.completion.chunk","model":"gpt-oss:120b-cloud","choices":[{"index":0,"delta":{"role":"assistant"},"finish_reason":null}]}`,
 		"",
-		`data: {"id":"chatcmpl_ollama","object":"chat.completion.chunk","model":"deepseek-v4-pro","choices":[{"index":0,"delta":{"reasoning":"abc"},"finish_reason":null}]}`,
+		`data: {"id":"chatcmpl_ollama","object":"chat.completion.chunk","model":"gpt-oss:120b-cloud","choices":[{"index":0,"delta":{"reasoning":"abc"},"finish_reason":null}]}`,
 		"",
-		`data: {"id":"chatcmpl_ollama","object":"chat.completion.chunk","model":"deepseek-v4-pro","choices":[{"index":0,"delta":{"content":"final answer"},"finish_reason":null}]}`,
+		`data: {"id":"chatcmpl_ollama","object":"chat.completion.chunk","model":"gpt-oss:120b-cloud","choices":[{"index":0,"delta":{"content":"final answer"},"finish_reason":null}]}`,
 		"",
-		`data: {"id":"chatcmpl_ollama","object":"chat.completion.chunk","model":"deepseek-v4-pro","choices":[],"usage":{"prompt_tokens":3,"completion_tokens":5,"total_tokens":8,"completion_tokens_details":{"reasoning_tokens":4}}}`,
+		`data: {"id":"chatcmpl_ollama","object":"chat.completion.chunk","model":"gpt-oss:120b-cloud","choices":[],"usage":{"prompt_tokens":3,"completion_tokens":5,"total_tokens":8,"completion_tokens_details":{"reasoning_tokens":4}}}`,
 		"",
 		"data: [DONE]",
 		"",
@@ -225,7 +225,9 @@ func TestForwardAsRawChatCompletions_OllamaCloudReasoningAliasStreaming(t *testi
 		httpUpstream: upstream,
 	}
 
-	result, err := svc.forwardAsRawChatCompletions(context.Background(), c, ollamaCloudRawChatCompletionsTestAccount(), body, "")
+	account := ollamaCloudRawChatCompletionsTestAccount()
+	account.Extra[OpenAIChatReasoningContentExtraKey] = true
+	result, err := svc.forwardAsRawChatCompletions(context.Background(), c, account, body, "")
 	require.NoError(t, err)
 	require.NotNil(t, result)
 	require.Equal(t, 3, result.Usage.InputTokens)
@@ -240,13 +242,13 @@ func TestForwardAsRawChatCompletions_OllamaCloudReasoningAliasStreaming(t *testi
 func TestForwardAsRawChatCompletions_OllamaCloudThinkingAliasNonStreaming(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
-	body := []byte(`{"model":"deepseek-v4-pro","messages":[{"role":"user","content":"hello"},{"role":"assistant","reasoning_content":"prev","content":""}],"stream":false}`)
+	body := []byte(`{"model":"gpt-oss:120b-cloud","messages":[{"role":"user","content":"hello"},{"role":"assistant","reasoning_content":"prev","content":""}],"stream":false}`)
 	rec := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(rec)
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(body))
 	c.Request.Header.Set("Content-Type", "application/json")
 
-	upstreamJSON := `{"id":"chatcmpl_ollama","object":"chat.completion","model":"deepseek-v4-pro","choices":[{"index":0,"message":{"role":"assistant","thinking":"abc","content":"final answer"},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":5,"total_tokens":8,"completion_tokens_details":{"reasoning_tokens":4}}}`
+	upstreamJSON := `{"id":"chatcmpl_ollama","object":"chat.completion","model":"gpt-oss:120b-cloud","choices":[{"index":0,"message":{"role":"assistant","thinking":"abc","content":"final answer"},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":5,"total_tokens":8,"completion_tokens_details":{"reasoning_tokens":4}}}`
 	upstream := &httpUpstreamRecorder{resp: &http.Response{
 		StatusCode: http.StatusOK,
 		Header:     http.Header{"Content-Type": []string{"application/json"}, "x-request-id": []string{"rid_ollama_thinking_json"}},
@@ -258,7 +260,9 @@ func TestForwardAsRawChatCompletions_OllamaCloudThinkingAliasNonStreaming(t *tes
 		httpUpstream: upstream,
 	}
 
-	result, err := svc.forwardAsRawChatCompletions(context.Background(), c, ollamaCloudRawChatCompletionsTestAccount(), body, "")
+	account := ollamaCloudRawChatCompletionsTestAccount()
+	account.Extra[OpenAIChatReasoningContentExtraKey] = true
+	result, err := svc.forwardAsRawChatCompletions(context.Background(), c, account, body, "")
 	require.NoError(t, err)
 	require.NotNil(t, result)
 	require.Equal(t, "prev", gjson.GetBytes(upstream.lastBody, "messages.1.reasoning").String())
@@ -276,7 +280,7 @@ func TestIsOllamaCloudDeepSeekUpstream(t *testing.T) {
 
 	t.Run("ollama.com + deepseek model regardless of platform", func(t *testing.T) {
 		t.Parallel()
-		for _, platform := range []string{PlatformDeepseek, PlatformZhipu, PlatformOpenAI} {
+		for _, platform := range []string{PlatformOllamaCloud, PlatformCommandCode, PlatformOpenAI} {
 			require.True(t, isOllamaCloudDeepSeekUpstream(ollamaUpstreamTestAccount(platform, 410), "deepseek-v4-flash"),
 				"platform %s should be recognized", platform)
 		}
@@ -284,12 +288,12 @@ func TestIsOllamaCloudDeepSeekUpstream(t *testing.T) {
 
 	t.Run("ollama.com + non-deepseek model", func(t *testing.T) {
 		t.Parallel()
-		require.False(t, isOllamaCloudDeepSeekUpstream(ollamaUpstreamTestAccount(PlatformDeepseek, 411), "glm-5.3-flash"))
+		require.False(t, isOllamaCloudDeepSeekUpstream(ollamaUpstreamTestAccount(PlatformOllamaCloud, 411), "gpt-oss:120b-cloud"))
 	})
 
-	t.Run("official deepseek upstream is untouched", func(t *testing.T) {
+	t.Run("non-ollama relay upstream is untouched", func(t *testing.T) {
 		t.Parallel()
-		require.False(t, isOllamaCloudDeepSeekUpstream(officialDeepSeekTestAccount(412), "deepseek-v4-flash"))
+		require.False(t, isOllamaCloudDeepSeekUpstream(nonOllamaRelayTestAccount(412), "deepseek-v4-flash"))
 	})
 
 	t.Run("nil account", func(t *testing.T) {
@@ -300,7 +304,7 @@ func TestIsOllamaCloudDeepSeekUpstream(t *testing.T) {
 
 // TestApplyOllamaCloudRawChatCompletionsByUpstream 验证三个 apply* 包装函数按唯一
 // 判据（出站 base_url 是 Ollama Cloud && 出站模型是 DeepSeek 系）生效，不看
-// platform / account.Type / responses-mode / usage extra；官方 DeepSeek 字节级不变。
+// platform / account.Type / responses-mode / usage extra；非 Ollama 中转字节级不变。
 func TestApplyOllamaCloudRawChatCompletionsByUpstream(t *testing.T) {
 	t.Parallel()
 
@@ -308,9 +312,9 @@ func TestApplyOllamaCloudRawChatCompletionsByUpstream(t *testing.T) {
 	respBody := []byte(`{"choices":[{"delta":{"reasoning":"abc"}}]}`)
 	sseLine := `data: {"choices":[{"delta":{"reasoning":"abc"}}]}`
 
-	t.Run("deepseek platform ollama account + deepseek model is normalized", func(t *testing.T) {
+	t.Run("ollama_cloud platform account + deepseek model is normalized", func(t *testing.T) {
 		t.Parallel()
-		account := ollamaUpstreamTestAccount(PlatformDeepseek, 401)
+		account := ollamaUpstreamTestAccount(PlatformOllamaCloud, 401)
 		normalizedReq := applyRawChatCompletionsReasoningCompatRequest(account, "deepseek-v4-flash", reqBody)
 		require.Equal(t, "prev", gjson.GetBytes(normalizedReq, "messages.0.reasoning").String())
 		require.Equal(t, "prev", gjson.GetBytes(normalizedReq, "messages.0.reasoning_content").String())
@@ -326,9 +330,9 @@ func TestApplyOllamaCloudRawChatCompletionsByUpstream(t *testing.T) {
 		require.Equal(t, "abc", gjson.Get(payload, "choices.0.delta.reasoning_content").String())
 	})
 
-	t.Run("official deepseek account is byte-identical", func(t *testing.T) {
+	t.Run("non-ollama relay account is byte-identical", func(t *testing.T) {
 		t.Parallel()
-		official := officialDeepSeekTestAccount(402)
+		official := nonOllamaRelayTestAccount(402)
 		require.Equal(t, reqBody, applyRawChatCompletionsReasoningCompatRequest(official, "deepseek-v4-flash", reqBody))
 		require.Equal(t, respBody, applyRawChatCompletionsReasoningCompatResponse(official, "deepseek-v4-flash", respBody))
 		require.Equal(t, sseLine, applyRawChatCompletionsReasoningCompatSSELine(official, "deepseek-v4-flash", sseLine))
@@ -336,30 +340,30 @@ func TestApplyOllamaCloudRawChatCompletionsByUpstream(t *testing.T) {
 
 	t.Run("ollama account with non-deepseek model is byte-identical", func(t *testing.T) {
 		t.Parallel()
-		account := ollamaUpstreamTestAccount(PlatformDeepseek, 403)
-		require.Equal(t, reqBody, applyRawChatCompletionsReasoningCompatRequest(account, "glm-5.3-flash", reqBody))
-		require.Equal(t, respBody, applyRawChatCompletionsReasoningCompatResponse(account, "glm-5.3-flash", respBody))
-		require.Equal(t, sseLine, applyRawChatCompletionsReasoningCompatSSELine(account, "glm-5.3-flash", sseLine))
+		account := ollamaUpstreamTestAccount(PlatformOllamaCloud, 403)
+		require.Equal(t, reqBody, applyRawChatCompletionsReasoningCompatRequest(account, "gpt-oss:120b-cloud", reqBody))
+		require.Equal(t, respBody, applyRawChatCompletionsReasoningCompatResponse(account, "gpt-oss:120b-cloud", respBody))
+		require.Equal(t, sseLine, applyRawChatCompletionsReasoningCompatSSELine(account, "gpt-oss:120b-cloud", sseLine))
 	})
 }
 
 func TestForwardAsRawChatCompletions_OptInReasoningContentStreaming(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
-	body := []byte(`{"model":"deepseek-v4.1-flash","messages":[{"role":"user","content":"hello"}],"stream":true}`)
+	body := []byte(`{"model":"gpt-oss-120b","messages":[{"role":"user","content":"hello"}],"stream":true}`)
 	rec := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(rec)
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(body))
 	c.Request.Header.Set("Content-Type", "application/json")
 
 	upstreamBody := strings.Join([]string{
-		`data: {"id":"chatcmpl_vllm","object":"chat.completion.chunk","model":"deepseek-v4.1-flash","choices":[{"index":0,"delta":{"role":"assistant"},"finish_reason":null}]}`,
+		`data: {"id":"chatcmpl_vllm","object":"chat.completion.chunk","model":"gpt-oss-120b","choices":[{"index":0,"delta":{"role":"assistant"},"finish_reason":null}]}`,
 		"",
-		`data: {"id":"chatcmpl_vllm","object":"chat.completion.chunk","model":"deepseek-v4.1-flash","choices":[{"index":0,"delta":{"reasoning":"abc"},"finish_reason":null}]}`,
+		`data: {"id":"chatcmpl_vllm","object":"chat.completion.chunk","model":"gpt-oss-120b","choices":[{"index":0,"delta":{"reasoning":"abc"},"finish_reason":null}]}`,
 		"",
-		`data: {"id":"chatcmpl_vllm","object":"chat.completion.chunk","model":"deepseek-v4.1-flash","choices":[{"index":0,"delta":{"content":"final answer"},"finish_reason":"stop"}]}`,
+		`data: {"id":"chatcmpl_vllm","object":"chat.completion.chunk","model":"gpt-oss-120b","choices":[{"index":0,"delta":{"content":"final answer"},"finish_reason":"stop"}]}`,
 		"",
-		`data: {"id":"chatcmpl_vllm","object":"chat.completion.chunk","model":"deepseek-v4.1-flash","choices":[],"usage":{"prompt_tokens":3,"completion_tokens":5,"total_tokens":8}}`,
+		`data: {"id":"chatcmpl_vllm","object":"chat.completion.chunk","model":"gpt-oss-120b","choices":[],"usage":{"prompt_tokens":3,"completion_tokens":5,"total_tokens":8}}`,
 		"",
 		"data: [DONE]",
 		"",

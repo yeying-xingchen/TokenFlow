@@ -49,16 +49,16 @@ import (
 
 const (
 	compositeDispatchGroupID    = int64(4101)
-	compositeDispatchDeepseekID = int64(4111)
+	compositeDispatchClineID    = int64(4111)
 	compositeDispatchOpenCodeID = int64(4112)
 
-	compositeDispatchDeepseekBase = "https://deepseek-composite-fake.test/v1"
+	compositeDispatchClineBase    = "https://cline-composite-fake.test/v1"
 	compositeDispatchOpenCodeBase = "https://opencode-composite-fake.test/v1"
 
 	// compositeDispatchPublicModel 是两个平台账号同时声明（各自 model_mapping
-	// 的 key）的公开模型名，命中内置 detector 的 deepseek- 前缀，因此歧义
+	// 的 key）的公开模型名，命中内置 detector 的 gpt- 前缀，因此歧义
 	// 只能由账号归属判断暴露。
-	compositeDispatchPublicModel = "deepseek-flash"
+	compositeDispatchPublicModel = "gpt-4o-mini"
 )
 
 // compositeDispatchUpstream 捕获两条网关服务（通用 + OpenAI 兼容）的全部出站。
@@ -109,10 +109,10 @@ func (u *compositeDispatchUpstream) DoWithTLS(req *http.Request, _ string, accou
 // 避免把 RED 失败变成 failover 风暴或解析 panic。
 func (u *compositeDispatchUpstream) respond(req *http.Request) *http.Response {
 	if strings.HasSuffix(req.URL.Path, "/chat/completions") {
-		return compositeDispatchResponse("application/json", `{"id":"chatcmpl-red","object":"chat.completion","model":"deepseek-flash","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`)
+		return compositeDispatchResponse("application/json", `{"id":"chatcmpl-red","object":"chat.completion","model":"gpt-4o-mini","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`)
 	}
 	sse := "event: message_start\n" +
-		`data: {"type":"message_start","message":{"id":"msg-red","type":"message","role":"assistant","model":"deepseek-flash","content":[],"stop_reason":null,"usage":{"input_tokens":1,"output_tokens":1}}}` + "\n\n" +
+		`data: {"type":"message_start","message":{"id":"msg-red","type":"message","role":"assistant","model":"gpt-4o-mini","content":[],"stop_reason":null,"usage":{"input_tokens":1,"output_tokens":1}}}` + "\n\n" +
 		"event: message_delta\n" +
 		`data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":1}}` + "\n\n" +
 		"event: message_stop\n" +
@@ -134,7 +134,7 @@ func (u *compositeDispatchUpstream) snapshot() []compositeDispatchCapturedReques
 	return append([]compositeDispatchCapturedRequest(nil), u.captured...)
 }
 
-// compositeDispatchAccountRepo 提供 deepseek + opencode_go 两个可调度账号。
+// compositeDispatchAccountRepo 提供 cline + opencode_go 两个可调度账号。
 type compositeDispatchAccountRepo struct {
 	service.AccountRepository
 	accounts []service.Account
@@ -401,16 +401,16 @@ func TestCompositeAmbiguousModelChatCompletionsForwardedViaOpenAIGatewayUpstream
 	repo := &compositeDispatchAccountRepo{
 		accounts: []service.Account{
 			{
-				ID: compositeDispatchDeepseekID, Name: "cn-deepseek",
-				Platform: service.PlatformDeepseek, Type: service.AccountTypeAPIKey,
+				ID: compositeDispatchClineID, Name: "cline",
+				Platform: service.PlatformCline, Type: service.AccountTypeAPIKey,
 				Status: service.StatusActive, Schedulable: true, Concurrency: 4, Priority: 1,
 				Credentials: map[string]any{
-					"api_key":       "test-deepseek-key",
-					"base_url":      compositeDispatchDeepseekBase,
-					"model_mapping": map[string]any{compositeDispatchPublicModel: "deepseek-chat"},
+					"api_key":       "test-cline-key",
+					"base_url":      compositeDispatchClineBase,
+					"model_mapping": map[string]any{compositeDispatchPublicModel: "openai/gpt-4.1-mini"},
 				},
 				GroupIDs:      []int64{compositeDispatchGroupID},
-				AccountGroups: []service.AccountGroup{{AccountID: compositeDispatchDeepseekID, GroupID: compositeDispatchGroupID, Priority: 1}},
+				AccountGroups: []service.AccountGroup{{AccountID: compositeDispatchClineID, GroupID: compositeDispatchGroupID, Priority: 1}},
 			},
 			{
 				ID: compositeDispatchOpenCodeID, Name: "opencode-go",
@@ -419,7 +419,7 @@ func TestCompositeAmbiguousModelChatCompletionsForwardedViaOpenAIGatewayUpstream
 				Credentials: map[string]any{
 					"api_key":       "test-opencode-key",
 					"base_url":      compositeDispatchOpenCodeBase,
-					"model_mapping": map[string]any{compositeDispatchPublicModel: "deepseek-v4"},
+					"model_mapping": map[string]any{compositeDispatchPublicModel: "omen-alpha"},
 				},
 				GroupIDs:      []int64{compositeDispatchGroupID},
 				AccountGroups: []service.AccountGroup{{AccountID: compositeDispatchOpenCodeID, GroupID: compositeDispatchGroupID, Priority: 1}},
@@ -498,8 +498,8 @@ func TestCompositeAmbiguousModelChatCompletionsForwardedViaOpenAIGatewayUpstream
 		"composite CC request must be forwarded to an upstream, got status=%d body=%s", w.Code, w.Body.String())
 
 	expectedModelByHost := map[string]string{
-		"deepseek-composite-fake.test": "deepseek-chat",
-		"opencode-composite-fake.test": "deepseek-v4",
+		"cline-composite-fake.test":    "openai/gpt-4.1-mini",
+		"opencode-composite-fake.test": "omen-alpha",
 	}
 	for _, request := range captured {
 		require.NotContainsf(t, request.path, "/messages",

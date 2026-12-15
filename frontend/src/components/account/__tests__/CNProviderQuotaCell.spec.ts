@@ -29,15 +29,15 @@ vi.mock('vue-i18n', async () => {
 
 const account = {
   id: 7,
-  platform: 'zhipu',
+  platform: 'command_code',
   type: 'apikey',
-  credentials: { account_mode: 'coding' },
+  credentials: { account_mode: 'payg' },
   extra: {
-    zhipu_5h_used_percent: 0,
-    zhipu_weekly_used_percent: 27,
-    zhipu_5h_reset_at: '2026-08-18T12:30:00+08:00',
-    zhipu_weekly_reset_at: '2026-08-22T00:00:00+08:00',
-    zhipu_usage_updated_at: new Date().toISOString()
+    command_code_5h_used_percent: 0,
+    command_code_weekly_used_percent: 27,
+    command_code_5h_reset_at: '2026-08-18T12:30:00+08:00',
+    command_code_weekly_reset_at: '2026-08-22T00:00:00+08:00',
+    command_code_usage_updated_at: new Date().toISOString()
   }
 } as Account
 
@@ -110,10 +110,10 @@ describe('CNProviderQuotaCell', () => {
       ...account,
       extra: {
         ...account.extra,
-        zhipu_5h_used_percent: 52,
-        zhipu_weekly_used_percent: null,
-        zhipu_monthly_used_percent: 81,
-        zhipu_monthly_reset_at: '2026-12-01T00:00:00Z'
+        command_code_5h_used_percent: 52,
+        command_code_weekly_used_percent: null,
+        command_code_monthly_used_percent: 81,
+        command_code_monthly_reset_at: '2026-12-01T00:00:00Z'
       }
     } })
     const bars = wrapper.findAllComponents(UsageProgressBar)
@@ -126,7 +126,7 @@ describe('CNProviderQuotaCell', () => {
   it('reacts to quota changes inside the existing extra object', async () => {
     const row = reactive({ ...account, extra: { ...account.extra } })
     const wrapper = mount(CNProviderQuotaCell, { props: { account: row } })
-    row.extra.zhipu_5h_used_percent = 63
+    row.extra.command_code_5h_used_percent = 63
     await flushPromises()
     expect(wrapper.findAllComponents(UsageProgressBar)[0].props('utilization')).toBe(63)
     expect(queryQuota).not.toHaveBeenCalled()
@@ -136,7 +136,7 @@ describe('CNProviderQuotaCell', () => {
     const wrapper = mount(CNProviderQuotaCell, { props: { account } })
     await wrapper.setProps({ account: {
       ...account,
-      extra: { ...account.extra, zhipu_5h_used_percent: null, zhipu_weekly_used_percent: null }
+      extra: { ...account.extra, command_code_5h_used_percent: null, command_code_weekly_used_percent: null }
     } })
     expect(wrapper.findAllComponents(UsageProgressBar)).toHaveLength(0)
     expect(queryQuota).not.toHaveBeenCalled()
@@ -152,7 +152,7 @@ describe('CNProviderQuotaCell', () => {
     } })
     expect(wrapper.findAllComponents(UsageProgressBar).map(bar => bar.props('utilization'))).toEqual([44])
     await wrapper.setProps({ account: {
-      ...account, extra: { ...account.extra, zhipu_5h_used_percent: 66 }
+      ...account, extra: { ...account.extra, command_code_5h_used_percent: 66 }
     } })
     expect(wrapper.findAllComponents(UsageProgressBar).map(bar => bar.props('utilization'))).toEqual([66, 27])
     expect(queryQuota).toHaveBeenCalledTimes(1)
@@ -165,7 +165,7 @@ describe('CNProviderQuotaCell', () => {
     await flushPromises()
     await wrapper.setProps({ account: {
       ...account,
-      extra: { ...account.extra, zhipu_usage_updated_at: new Date(Date.now() + 1000).toISOString() }
+      extra: { ...account.extra, command_code_usage_updated_at: new Date(Date.now() + 1000).toISOString() }
     } })
     expect(wrapper.findAllComponents(UsageProgressBar).map(bar => bar.props('utilization'))).toEqual([0, 27])
   })
@@ -176,7 +176,7 @@ describe('CNProviderQuotaCell', () => {
     const wrapper = mount(CNProviderQuotaCell, { props: { account } })
     await wrapper.get('[data-test="cn-provider-quota-probe"]').trigger('click')
     await wrapper.setProps({ account: {
-      ...account, id: 8, extra: { ...account.extra, zhipu_5h_used_percent: 91 }
+      ...account, id: 8, extra: { ...account.extra, command_code_5h_used_percent: 91 }
     } })
     expect(wrapper.findAllComponents(UsageProgressBar)[0].props('utilization')).toBe(91)
     resolveProbe({ success: true, tiers: [{ window: '5h', used_percent: 44 }] })

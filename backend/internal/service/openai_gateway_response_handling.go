@@ -127,6 +127,7 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 	var firstTokenMs *int
 	ttftMode := s.openAITTFTMode(ctx)
 	firstOutputProgressObserved := false
+	firstVisibleOutputSeen := false
 	bufferedWriter := bufio.NewWriterSize(w, 4*1024)
 	var firstOutputStage *openAIFirstOutputStage
 	if stageFirstOutput {
@@ -171,10 +172,11 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 	scanner := bufio.NewScanner(resp.Body)
 	scanBuf := getSSEScannerBuf64K()
 	scanner.Buffer(scanBuf[:0], maxLineSize)
-	scanner.Split(newBoundedSSESplit(s.cfg, maxLineSize, nil))
+	var split bufio.SplitFunc
 	if stageFirstOutput {
-		scanner.Split(newBoundedSSESplit(s.cfg, maxLineSize, openAIFirstOutputDynamicScanLines(&firstOutputScanGuard)))
+		split = openAIFirstOutputDynamicScanLines(&firstOutputScanGuard)
 	}
+	scanner.Split(newBoundedSSESplit(s.cfg, maxLineSize, split))
 	documentScanner := newOpenAISSEJSONDocumentScanner(scanner)
 
 	streamInterval := time.Duration(0)
@@ -349,6 +351,7 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 	}
 
 	needModelReplace := originalModel != mappedModel
+	restoreToolNames := len(codexToolNameReverseFromContext(c)) > 0 || len(codexToolNameReverseForKey(c, codexToolNameSessionKey)) > 0
 	var createdAtStamper responsesCreatedAtStamper
 	streamOutputAccumulator := apicompat.NewBufferedResponseAccumulator()
 	streamOutputAccumulator.XAIServerSideSearch = account != nil && account.IsGrok()
@@ -526,6 +529,32 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 			logger.LegacyPrintf("service.openai_gateway", "Client disconnected during streaming, continuing to drain upstream for billing")
 		}
 	}
+	// Both paths stage the first output and flush only at the SSE boundary.
+	writeDataLine := func(line string, queueDrained, startsClientOutput, startsVisibleOutput, startsTTFTOutput bool) {
+		if stageFirstOutput {
+			eventStartsClientOutput = eventStartsClientOutput || startsClientOutput
+			eventStartsTTFTOutput = eventStartsTTFTOutput || startsTTFTOutput
+			if startsClientOutput && !firstOutputProgressObserved {
+				firstOutputScanGuard.Store(false)
+			}
+		}
+		if !clientDisconnected && !failureDelivered && !suppressCurrentEvent {
+			firstVisibleOutputSeen = firstVisibleOutputSeen || startsVisibleOutput
+			eventShouldFlush = eventShouldFlush || startsVisibleOutput || (queueDrained && (clientOutputStarted || startsClientOutput))
+			if _, err := writePendingString(line); err != nil {
+				handlePendingWriteError(err)
+			} else if _, err := writePendingString("\n"); err != nil {
+				handlePendingWriteError(err)
+			} else {
+				eventInProgress = true
+			}
+		}
+		if !guardFirstOutput && firstTokenMs == nil && startsTTFTOutput {
+			ms := int(time.Since(startTime).Milliseconds())
+			firstTokenMs = &ms
+			stopFirstOutputTimer()
+		}
+	}
 	processSSELine := func(line string, queueDrained bool) {
 		if streamEarlyErr != nil {
 			return
@@ -544,7 +573,7 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 		// Extract data from SSE line (supports both "data: " and "data:" formats)
 		if data, ok := extractOpenAISSEDataLine(line); ok {
 			dataBytes := []byte(data)
-			eventType := effectiveOpenAISSEEventType(dataBytes, pendingSSEEventType)
+			payloadType, eventType := openAISSELineTypes(data, pendingSSEEventType)
 			if keepaliveEventDirect || forwardsKeepaliveDirect(eventType) {
 				keepaliveEventDirect = true
 				eventInProgress = true
@@ -566,8 +595,9 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 			if codexFailureTerminal && sawBareError && !sawResponseFailed && eventType != "response.failed" {
 				suppressCurrentEvent = true
 			}
-			observer.ObserveOpenAI(dataBytes, eventType)
-			// 初始上游 data 的 type 只解析一次：原始值保持终止事件的精确匹配，规范化值供后续分支复用。
+			if openAISSEMayHaveModel(data) {
+				observer.ObserveOpenAI(dataBytes, eventType)
+			}
 			if openAIStreamEventIsTerminalWithType(data, eventType) {
 				sawTerminalEvent = true
 				terminalEventType = eventType
@@ -676,37 +706,48 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 				sawFailedEvent = true
 				terminalFailurePending = !codexFailureTerminal || eventType == "response.failed"
 			}
-			if normalizedData, normalized := normalizeCompletedImageGenerationStatus(dataBytes); normalized {
+			if normalizedData, normalized := normalizeOpenAISSEImageStatus(dataBytes, payloadType); normalized {
 				dataBytes = normalizedData
 				data = string(normalizedData)
 				line = "data: " + data
 			}
-			imageCounter.AddSSEData(dataBytes)
-			searchCounter += countGrokNativeSearchCallsInSSEDataDedup(dataBytes, streamSearchSeen)
-			searchCounter = grokSearchCountWithTerminalUsage(searchCounter, dataBytes)
+			observeOpenAISSEImages(imageCounter, dataBytes, payloadType)
+			// Untyped payloads may carry bare search items, even with an event: header.
+			switch payloadType {
+			case "", "response.output_item.done", "response.completed", "response.done":
+				searchCounter += countGrokNativeSearchCallsInSSEDataDedup(dataBytes, streamSearchSeen)
+			}
+			switch payloadType {
+			case "response.completed", "response.incomplete", "response.done":
+				searchCounter = grokSearchCountWithTerminalUsage(searchCounter, dataBytes)
+			}
 
 			// Correct Codex tool calls if needed (apply_patch -> edit, etc.)
 			if correctedData, corrected := s.toolCorrector.CorrectToolCallsInSSEBytes(dataBytes); corrected {
 				dataBytes = correctedData
 				data = string(correctedData)
 				line = "data: " + data
-				eventType = effectiveOpenAISSEEventType(dataBytes, eventType)
+				payloadType, eventType = openAISSELineTypes(data, eventType)
 			}
-			if imageOutput, ok := extractImageGenerationOutputFromSSEData(dataBytes, streamSeenImages); ok {
-				streamImageOutputs = append(streamImageOutputs, imageOutput)
+			if payloadType == "response.output_item.done" {
+				if imageOutput, ok := extractImageGenerationOutputFromSSEData(dataBytes, streamSeenImages); ok {
+					streamImageOutputs = append(streamImageOutputs, imageOutput)
+				}
+				streamDoneItems.Observe(dataBytes)
 			}
-			streamDoneItems.Observe(dataBytes)
 			if responsesStreamEventMayContributeToOutput(eventType) {
 				var streamEvent apicompat.ResponsesStreamEvent
 				if err := json.Unmarshal(dataBytes, &streamEvent); err == nil {
 					streamOutputAccumulator.ProcessEvent(&streamEvent)
 				}
 			}
-			if normalizedData, normalized := normalizeResponsesStreamingTerminalOutput(dataBytes, streamOutputAccumulator, streamDoneItems, streamImageOutputs); normalized {
-				dataBytes = normalizedData
-				data = string(normalizedData)
-				line = "data: " + data
-				eventType = effectiveOpenAISSEEventType(dataBytes, eventType)
+			if openAIStreamEventTypeIsTerminal(payloadType) {
+				if normalizedData, normalized := normalizeResponsesStreamingTerminalOutput(dataBytes, streamOutputAccumulator, streamDoneItems, streamImageOutputs); normalized {
+					dataBytes = normalizedData
+					data = string(normalizedData)
+					line = "data: " + data
+					eventType = effectiveOpenAISSEEventType(dataBytes, eventType)
+				}
 			}
 			restoredData, restoreErr := restoreGrokResponsesClientToolPayload(c, dataBytes)
 			if restoreErr != nil {
@@ -718,7 +759,9 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 				streamEarlyErr = fmt.Errorf("restore OpenAI namespace response: %w", restoreErr)
 				return
 			}
-			restoredData = restoreCodexToolNamesFromSSEContext(c, restoredData, eventType)
+			if restoreToolNames {
+				restoredData = restoreCodexToolNamesFromSSEContext(c, restoredData, eventType)
+			}
 			restoredData = restoreOpenAIResponsesInstructionsEchoInEvent(c, restoredData)
 			if !bytes.Equal(restoredData, dataBytes) {
 				dataBytes = restoredData
@@ -744,15 +787,15 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 			if needModelReplace {
 				line = s.replaceModelInSSELine(line, mappedModel, originalModel)
 			}
-			startsClientOutput := forceFlushFailedEvent || openAIStreamDataStartsClientOutput(data, eventType)
-			startsVisibleOutput := openAIStreamDataStartsVisibleOutput(data, eventType)
-			startsTTFTOutput := openAIStreamDataStartsTTFT(data, eventType, forceFlushFailedEvent, ttftMode)
-			if stageFirstOutput {
-				eventStartsClientOutput = eventStartsClientOutput || startsClientOutput
-				eventStartsTTFTOutput = eventStartsTTFTOutput || startsTTFTOutput
-				if startsClientOutput {
-					firstOutputScanGuard.Store(false)
-				}
+			// Once output is committed, later deltas cannot change the failover
+			// decision. Visible TTFT can still be pending after structural progress.
+			startsClientOutput := !clientOutputStarted && (forceFlushFailedEvent || openAIStreamDataStartsClientOutput(data, eventType))
+			// A structural event may already have set semantic TTFT. The first
+			// visible token still needs a flush even if the queue stays full.
+			startsVisibleOutput := !firstVisibleOutputSeen && openAIStreamDataStartsVisibleOutput(data, eventType)
+			startsTTFTOutput := startsVisibleOutput
+			if firstTokenMs == nil && ttftMode != OpenAITTFTModeVisible {
+				startsTTFTOutput = forceFlushFailedEvent || openAIStreamDataStartsSemanticTTFT(data, eventType)
 			}
 			if startsClientOutput && !openAIStreamEventTypeIsTerminal(eventType) {
 				responsesSemanticOutputSeen = true
@@ -775,29 +818,7 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 				return
 			}
 
-			// 写入客户端（客户端断开后继续 drain 上游）
-			if !clientDisconnected && !failureDelivered && !suppressCurrentEvent {
-				shouldFlush := queueDrained && (clientOutputStarted || startsClientOutput)
-				if firstTokenMs == nil && startsVisibleOutput {
-					// 保证首个 token 事件尽快出站，避免影响 TTFT。
-					shouldFlush = true
-				}
-				eventShouldFlush = eventShouldFlush || shouldFlush
-				if _, err := writePendingString(line); err != nil {
-					handlePendingWriteError(err)
-				} else if _, err := writePendingString("\n"); err != nil {
-					handlePendingWriteError(err)
-				} else {
-					eventInProgress = true
-				}
-			}
-
-			// Record first token time
-			if !guardFirstOutput && firstTokenMs == nil && startsTTFTOutput {
-				ms := int(time.Since(startTime).Milliseconds())
-				firstTokenMs = &ms
-				stopFirstOutputTimer()
-			}
+			writeDataLine(line, queueDrained, startsClientOutput, startsVisibleOutput, startsTTFTOutput)
 			s.parseSSEUsageBytesWithType(dataBytes, eventType, usage)
 			return
 		}
@@ -910,9 +931,15 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 	}
 
 	type scanEvent struct {
-		line      string
-		err       error
-		processed chan struct{}
+		line     string
+		err      error
+		needsAck bool
+	}
+	// The single reader waits for the previous guarded line before scanning
+	// again. One buffered acknowledgement slot suffices for the whole stream.
+	var processed chan struct{}
+	if stageFirstOutput {
+		processed = make(chan struct{}, 1)
 	}
 	// 独立 goroutine 读取上游，避免读取阻塞影响 keepalive/超时处理
 	// Guard mode permits one queued token plus the token being processed. With
@@ -925,28 +952,26 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 		if !queueBudget.acquire(len(ev.line), done) {
 			return false
 		}
-		if firstOutputScanGuard.Load() {
-			ev.processed = make(chan struct{})
-		}
+		ev.needsAck = firstOutputScanGuard.Load()
 		select {
 		case events <- ev:
 		case <-done:
 			queueBudget.release(len(ev.line))
 			return false
 		}
-		if ev.processed == nil {
+		if !ev.needsAck {
 			return true
 		}
 		select {
-		case <-ev.processed:
+		case <-processed:
 			return true
 		case <-done:
 			return false
 		}
 	}
 	markEventProcessed := func(ev scanEvent) {
-		if ev.processed != nil {
-			close(ev.processed)
+		if ev.needsAck {
+			processed <- struct{}{}
 		}
 	}
 	var lastReadAt int64
@@ -1202,6 +1227,33 @@ func openAICompatPayloadWithEventType(payload, eventType string) string {
 	return patched
 }
 
+// Use the scanner's immutable string so gjson need not copy the type. Keep
+// payload-only checks separate from the protocol's event: fallback.
+func openAISSELineTypes(data, fallback string) (payloadType, eventType string) {
+	payloadType = strings.TrimSpace(gjson.Get(data, "type").String())
+	if payloadType == "" {
+		return "", strings.TrimSpace(fallback)
+	}
+	return payloadType, payloadType
+}
+
+func openAISSEMayHaveModel(data string) bool {
+	return strings.Contains(data, `"model"`) || strings.Contains(data, `\u`)
+}
+
+// Only completed image events and the cross-event data array can contribute
+// to image billing. Keep escaped JSON keys on the full parser path.
+func observeOpenAISSEImages(counter *openAIImageOutputCounter, data []byte, payloadType string) {
+	switch payloadType {
+	case "response.output_item.done", "response.completed", "response.done", "image_generation.completed", "image_edit.completed":
+	default:
+		if !bytes.Contains(data, []byte(`"data"`)) && !bytes.Contains(data, []byte(`\u`)) {
+			return
+		}
+	}
+	counter.AddSSEData(data)
+}
+
 func effectiveOpenAISSEEventType(payload []byte, eventType string) string {
 	if payloadType := strings.TrimSpace(gjson.GetBytes(payload, "type").String()); payloadType != "" {
 		return payloadType
@@ -1214,7 +1266,7 @@ func (s *OpenAIGatewayService) replaceModelInSSELine(line, fromModel, toModel st
 		return line
 	}
 	data, ok := extractOpenAISSEDataLine(line)
-	if !ok || !gjson.Valid(data) {
+	if !ok || !openAISSEMayHaveModel(data) || !gjson.Valid(data) {
 		return line
 	}
 	updated := data
@@ -2343,7 +2395,16 @@ func extractCodexFinalResponse(body string) ([]byte, bool) {
 }
 
 func normalizeCompletedImageGenerationStatus(data []byte) ([]byte, bool) {
-	if len(data) == 0 || !gjson.ValidBytes(data) {
+	return normalizeOpenAISSEImageStatus(data, strings.TrimSpace(gjson.GetBytes(data, "type").String()))
+}
+
+func normalizeOpenAISSEImageStatus(data []byte, payloadType string) ([]byte, bool) {
+	switch payloadType {
+	case "response.output_item.done", "response.completed", "response.done":
+	default:
+		return data, false
+	}
+	if !gjson.ValidBytes(data) {
 		return data, false
 	}
 
@@ -2360,8 +2421,7 @@ func normalizeCompletedImageGenerationStatus(data []byte) ([]byte, bool) {
 		}
 	}
 
-	eventType := strings.TrimSpace(gjson.GetBytes(data, "type").String())
-	switch eventType {
+	switch payloadType {
 	case "response.output_item.done":
 		if !shouldNormalize(gjson.GetBytes(data, "item")) {
 			return data, false

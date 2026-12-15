@@ -332,7 +332,7 @@ func TestFilterOpenAIResponsesNoneReasoningEffortForAccount(t *testing.T) {
 }
 
 func TestFilterOpenAIResponsesNoneReasoningEffortForAccount_APIKeyAutomaticPassthroughPreservesRequest(t *testing.T) {
-	body := []byte(`{"model":"qwen3.8-27b","input":"hi","max_output_tokens":20,"reasoning":{"effort":"none"},"presence_penalty":1.5}`)
+	body := []byte(`{"model":"gpt-oss-20b","input":"hi","max_output_tokens":20,"reasoning":{"effort":"none"},"presence_penalty":1.5}`)
 	account := &Account{
 		Platform: PlatformOpenAI,
 		Type:     AccountTypeAPIKey,
@@ -420,7 +420,7 @@ func TestNormalizeOpenAIResponsesWebSocketCompatibilityBodyStripsReasoningConten
 	}
 
 	normalized, changed, err := normalizeOpenAIResponsesWebSocketCompatibilityBody(body, &Account{
-		Platform: PlatformZhipu,
+		Platform: PlatformOllamaCloud,
 		Type:     AccountTypeAPIKey,
 	}, false)
 	require.NoError(t, err)

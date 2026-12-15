@@ -97,6 +97,9 @@ func (s *adminServiceImpl) GetGroupModelsListCandidates(ctx context.Context, id 
 		platform = PlatformAnthropic
 	}
 
+	if retiredAdminPlatform(platform) {
+		return []string{}, nil
+	}
 	candidates := defaultModelsListCandidateIDs(platform)
 	if id <= 0 || s.accountRepo == nil {
 		return candidates, nil
@@ -119,9 +122,9 @@ func (s *adminServiceImpl) GetGroupModelsListCandidates(ctx context.Context, id 
 		} else if acc.Platform != platform {
 			continue
 		}
-		for model := range acc.GetModelMapping() {
+		for model, target := range acc.GetModelMapping() {
 			model = strings.TrimSpace(model)
-			if model == "" {
+			if model == "" || domain.IsRetiredModel(model) || domain.IsRetiredModel(target) {
 				continue
 			}
 			if _, ok := seen[model]; ok {
@@ -258,6 +261,9 @@ func compositeRouteFromInput(groupID int64, input CompositeRouteInput) (*Composi
 	if input.PublicModel == "" {
 		return nil, fmt.Errorf("public_model is required")
 	}
+	if domain.IsRetiredModel(input.PublicModel) || domain.IsRetiredModel(input.UpstreamModel) {
+		return nil, errRetiredModel
+	}
 	if !isConcreteRequestPlatform(input.TargetPlatform) {
 		return nil, fmt.Errorf("target_platform must be a concrete provider")
 	}
@@ -278,6 +284,9 @@ func compositeRouteFromInput(groupID int64, input CompositeRouteInput) (*Composi
 }
 
 func defaultModelsListCandidateIDs(platform string) []string {
+	if retiredAdminPlatform(platform) {
+		return []string{}
+	}
 	switch platform {
 	case PlatformOpenAI:
 		return openai.DefaultModelIDs()
@@ -394,7 +403,43 @@ func normalizeUpdateGroupInputForSimpleMode(input *UpdateGroupInput) {
 	*input = UpdateGroupInput{Name: input.Name, Description: input.Description, I18n: input.I18n}
 }
 
+// Check only settings supplied by the admin. Legacy snapshots remain readable.
+func validateGroupModelSettings(routing map[string][]int64, defaultModel *string, dispatch *OpenAIMessagesDispatchModelConfig, allowlist *GroupModelAllowlist) error {
+	for model := range routing {
+		if domain.IsRetiredModel(model) {
+			return errRetiredModel
+		}
+	}
+	if defaultModel != nil && domain.IsRetiredModel(*defaultModel) {
+		return errRetiredModel
+	}
+	if dispatch != nil {
+		if domain.IsRetiredModel(dispatch.OpusMappedModel) || domain.IsRetiredModel(dispatch.SonnetMappedModel) || domain.IsRetiredModel(dispatch.HaikuMappedModel) {
+			return errRetiredModel
+		}
+		for model, target := range dispatch.ExactModelMappings {
+			if domain.IsRetiredModel(model) || domain.IsRetiredModel(target) {
+				return errRetiredModel
+			}
+		}
+	}
+	if allowlist != nil {
+		for _, model := range allowlist.Models {
+			if domain.IsRetiredModel(model) {
+				return errRetiredModel
+			}
+		}
+	}
+	return nil
+}
+
 func (s *adminServiceImpl) CreateGroup(ctx context.Context, input *CreateGroupInput) (*Group, error) {
+	if retiredAdminPlatform(input.Platform) {
+		return nil, errRetiredPlatform
+	}
+	if err := validateGroupModelSettings(input.ModelRouting, &input.DefaultMappedModel, &input.MessagesDispatchModelConfig, &input.ModelAllowlist); err != nil {
+		return nil, err
+	}
 	if s.cfg != nil && s.cfg.RunMode == config.RunModeSimple && NormalizeGroupPlatform(input.Platform) == PlatformComposite {
 		return nil, infraerrors.BadRequest("SIMPLE_MODE_GROUP_NOT_BINDABLE", "composite groups are not supported in simple mode")
 	}
@@ -628,6 +673,7 @@ func (s *adminServiceImpl) CreateGroup(ctx context.Context, input *CreateGroupIn
 		SupportedModelScopes:            input.SupportedModelScopes,
 		AllowMessagesDispatch:           input.AllowMessagesDispatch,
 		AllowLive:                       input.AllowLive,
+		CodexTicketEnabled:              platform == PlatformOpenAI && input.CodexTicketEnabled,
 		ForceOpenAIFast:                 input.ForceOpenAIFast,
 		ForceOpenAIUltrafast:            input.ForceOpenAIUltrafast,
 		FreeOpenAIFast:                  input.FreeOpenAIFast,
@@ -772,9 +818,18 @@ func (s *adminServiceImpl) validateFallbackGroupOnInvalidRequest(ctx context.Con
 }
 
 func (s *adminServiceImpl) UpdateGroup(ctx context.Context, id int64, input *UpdateGroupInput) (*Group, error) {
+	if retiredAdminPlatform(input.Platform) {
+		return nil, errRetiredPlatform
+	}
+	if err := validateGroupModelSettings(input.ModelRouting, input.DefaultMappedModel, input.MessagesDispatchModelConfig, input.ModelAllowlist); err != nil {
+		return nil, err
+	}
 	group, err := s.groupRepo.GetByID(ctx, id)
 	if err != nil {
 		return nil, err
+	}
+	if retiredAdminPlatform(group.Platform) {
+		return nil, errRetiredPlatform
 	}
 	if err := s.validateSimpleModeGroupAccess(group); err != nil {
 		return nil, err
@@ -1019,6 +1074,11 @@ func (s *adminServiceImpl) UpdateGroup(ctx context.Context, id int64, input *Upd
 	}
 	if input.AllowLive != nil {
 		group.AllowLive = *input.AllowLive
+	}
+	if group.Platform != PlatformOpenAI {
+		group.CodexTicketEnabled = false
+	} else if input.CodexTicketEnabled != nil {
+		group.CodexTicketEnabled = *input.CodexTicketEnabled
 	}
 	if input.ForceOpenAIFast != nil {
 		group.ForceOpenAIFast = *input.ForceOpenAIFast

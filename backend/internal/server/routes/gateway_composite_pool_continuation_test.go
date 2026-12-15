@@ -17,12 +17,12 @@ import (
 // 首轮经 generic 池委派创建的响应同样记录了下游归属，续链可继续。
 func TestCompositeCrossFamilyPoolContinuationPinsOwner(t *testing.T) {
 	upstream := &captureUpstream{}
-	deepseek := newPoolPolicyAccountWithMapping(4301, service.PlatformDeepseek, 0, map[string]any{"xpool-model": "deepseek-chat"})
-	deepseek.Credentials["api_protocol"] = service.APIProtocolResponses
+	openCode := newPoolPolicyAccountWithMapping(4301, service.PlatformOpenCodeGo, 0, map[string]any{"xpool-model": "gpt-5.6-luna"})
+	openCode.Credentials["api_protocol"] = service.APIProtocolResponses
 	anthropic := newPoolPolicyAccountWithMapping(4302, service.PlatformAnthropic, 5, map[string]any{"xpool-model": "claude-sonnet-4-5"})
 	router, _ := newCompositePoolPolicyTestRouter(t, poolPolicyRouterInput{
 		group:    newPoolPolicyGroup(nil),
-		accounts: []service.Account{deepseek, anthropic},
+		accounts: []service.Account{openCode, anthropic},
 		upstream: upstream,
 	})
 
@@ -33,7 +33,7 @@ func TestCompositeCrossFamilyPoolContinuationPinsOwner(t *testing.T) {
 	require.True(t, strings.HasPrefix(responseID, "resp_"), "got %q", responseID)
 	captured := upstream.capturedSnapshot()
 	require.Len(t, captured, 1)
-	require.Equal(t, "deepseek-pool-fake.test", captured[0].host)
+	require.Equal(t, "opencode_go-pool-fake.test", captured[0].host)
 
 	before := len(upstream.capturedSnapshot())
 	second := postPoolPolicyRequest(t, router, "/v1/responses",
@@ -42,27 +42,27 @@ func TestCompositeCrossFamilyPoolContinuationPinsOwner(t *testing.T) {
 	after := upstream.capturedSnapshot()[before:]
 	require.NotEmpty(t, after)
 	for _, record := range after {
-		require.Equal(t, "deepseek-pool-fake.test", record.host, "continuation must stay on the owning account")
+		require.Equal(t, "opencode_go-pool-fake.test", record.host, "continuation must stay on the owning account")
 	}
 }
 
 // 续链请求里优先级更高的 Anthropic 账号绝不能收到带 previous_response_id 的请求。
 func TestCompositeCrossFamilyPoolContinuationNeverReachesNonOpenAIAccount(t *testing.T) {
 	upstream := &captureUpstream{}
-	deepseek := newPoolPolicyAccountWithMapping(4311, service.PlatformDeepseek, 5, map[string]any{
-		"ds-only":     "deepseek-chat",
-		"xpool-model": "deepseek-chat",
+	openCode := newPoolPolicyAccountWithMapping(4311, service.PlatformOpenCodeGo, 5, map[string]any{
+		"opencode-only": "gpt-5.6-luna",
+		"xpool-model":   "gpt-5.6-luna",
 	})
-	deepseek.Credentials["api_protocol"] = service.APIProtocolResponses
+	openCode.Credentials["api_protocol"] = service.APIProtocolResponses
 	anthropic := newPoolPolicyAccountWithMapping(4312, service.PlatformAnthropic, 0, map[string]any{"xpool-model": "claude-sonnet-4-5"})
 	router, _ := newCompositePoolPolicyTestRouter(t, poolPolicyRouterInput{
 		group:    newPoolPolicyGroup(nil),
-		accounts: []service.Account{deepseek, anthropic},
+		accounts: []service.Account{openCode, anthropic},
 		upstream: upstream,
 	})
 
 	first := postPoolPolicyRequest(t, router, "/v1/responses",
-		`{"model":"ds-only","input":"hi","prompt_cache_key":"sess-y-a","stream":false}`)
+		`{"model":"opencode-only","input":"hi","prompt_cache_key":"sess-y-a","stream":false}`)
 	require.Equal(t, http.StatusOK, first.Code, first.Body.String())
 	responseID := gjson.GetBytes(first.Body.Bytes(), "id").String()
 	require.True(t, strings.HasPrefix(responseID, "resp_"), "got %q", responseID)
@@ -72,7 +72,7 @@ func TestCompositeCrossFamilyPoolContinuationNeverReachesNonOpenAIAccount(t *tes
 		`{"model":"xpool-model","input":"continue","prompt_cache_key":"sess-y-b","previous_response_id":"`+responseID+`","stream":false}`)
 	require.Equal(t, http.StatusOK, second.Code, second.Body.String())
 	for _, record := range upstream.capturedSnapshot()[before:] {
-		require.Equal(t, "deepseek-pool-fake.test", record.host)
+		require.Equal(t, "opencode_go-pool-fake.test", record.host)
 	}
 }
 

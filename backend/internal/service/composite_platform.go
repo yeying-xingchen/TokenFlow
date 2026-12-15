@@ -222,7 +222,7 @@ func CompositeRouteSourceFromContext(ctx context.Context) (string, bool) {
 // ownership resolver（账号目录），不要给本函数加 ollama 分支。
 func DetectModelPlatform(model string) (string, bool) {
 	normalized := strings.ToLower(strings.TrimSpace(model))
-	if normalized == "" {
+	if normalized == "" || domain.IsRetiredModel(normalized) {
 		return "", false
 	}
 
@@ -239,14 +239,6 @@ func DetectModelPlatform(model string) (string, bool) {
 			return PlatformGemini, true
 		case "xai", "x-ai", "grok":
 			return PlatformGrok, true
-		case "kimi", "moonshot":
-			return PlatformKimi, true
-		case "zhipu", "glm", "bigmodel":
-			return PlatformZhipu, true
-		case "deepseek":
-			return PlatformDeepseek, true
-		case "minimax":
-			return PlatformMiniMax, true
 		case "typesafe", "jev":
 			return PlatformTypeSafe, true
 		}
@@ -276,21 +268,6 @@ func DetectModelPlatform(model string) (string, bool) {
 		return PlatformGemini, true
 	case normalized == "grok" || strings.HasPrefix(normalized, "grok-"):
 		return PlatformGrok, true
-	case normalized == "k3",
-		normalized == "k3-256k",
-		isKimiK31Model(normalized),
-		strings.HasPrefix(normalized, "kimi-"),
-		strings.HasPrefix(normalized, "moonshot-"):
-		return PlatformKimi, true
-	case strings.HasPrefix(normalized, "glm-"):
-		return PlatformZhipu, true
-	case strings.HasPrefix(normalized, "deepseek-"):
-		return PlatformDeepseek, true
-	case strings.HasPrefix(normalized, "minimax-"),
-		strings.HasPrefix(normalized, "abab5"),
-		strings.HasPrefix(normalized, "abab6"),
-		strings.HasPrefix(normalized, "abab7"):
-		return PlatformMiniMax, true
 	case normalized == "jev-latest" || strings.HasPrefix(normalized, "jev-"):
 		return PlatformTypeSafe, true
 	default:

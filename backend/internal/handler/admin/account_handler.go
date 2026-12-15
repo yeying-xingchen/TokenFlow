@@ -1232,8 +1232,7 @@ func (h *AccountHandler) Update(c *gin.Context) {
 
 // scheduleOpenAIResponsesProbe 异步触发 OpenAI APIKey 账号的 Responses API 能力探测。
 //
-// 仅对 platform=openai / 国产供应商 / ollama_cloud && type=apikey 账号生效；其他账号
-// 无操作（国产与 ollama_cloud 在探针内按协议直接落标，不发网络请求）。
+// 仅对 OpenAI 和按入站协议分流的 API Key 账号生效；其他账号无操作。
 // 探测本身在 goroutine 中执行（会发一次 HTTP 请求到上游），不会阻塞
 // 当前请求。探测错误仅记录日志，不向上下文传播：探测失败时标记保持缺失，
 // 网关会按"现状即证据"默认走 Responses。
@@ -1416,6 +1415,9 @@ func (h *AccountHandler) PreviewFromCRS(c *gin.Context) {
 // refreshSingleAccount refreshes credentials for a single OAuth account.
 // Returns (updatedAccount, warning, error) where warning is used for Antigravity ProjectIDMissing scenario.
 func (h *AccountHandler) refreshSingleAccount(ctx context.Context, account *service.Account) (*service.Account, string, error) {
+	if domain.IsCNProviderPlatform(strings.ToLower(strings.TrimSpace(account.Platform))) {
+		return nil, "", infraerrors.BadRequest("RETIRED_PLATFORM", "this platform has been retired")
+	}
 	if !account.IsOAuth() {
 		return nil, "", infraerrors.BadRequest("NOT_OAUTH", "cannot refresh non-OAuth account")
 	}
@@ -2836,6 +2838,10 @@ func (h *AccountHandler) GetAvailableModels(c *gin.Context) {
 }
 
 func (h *AccountHandler) respondAvailableModels(c *gin.Context, account *service.Account) {
+	if domain.IsCNProviderPlatform(strings.ToLower(strings.TrimSpace(account.Platform))) {
+		response.Success(c, []claude.Model{})
+		return
+	}
 	// Handle OpenAI accounts
 	if account.IsOpenAI() {
 		// Prefer the shared, account-keyed upstream catalog. If discovery fails,
@@ -2859,8 +2865,11 @@ func (h *AccountHandler) respondAvailableModels(c *gin.Context, account *service
 		}
 
 		// Return mapped models
-		var models []openai.Model
-		for requestedModel := range mapping {
+		models := make([]openai.Model, 0, len(mapping))
+		for requestedModel, target := range mapping {
+			if domain.IsRetiredModel(requestedModel) || domain.IsRetiredModel(target) {
+				continue
+			}
 			var found bool
 			for _, dm := range openai.DefaultModels {
 				if dm.ID == requestedModel {
@@ -2903,8 +2912,11 @@ func (h *AccountHandler) respondAvailableModels(c *gin.Context, account *service
 			return
 		}
 
-		var models []geminicli.Model
-		for requestedModel := range mapping {
+		models := make([]geminicli.Model, 0, len(mapping))
+		for requestedModel, target := range mapping {
+			if domain.IsRetiredModel(requestedModel) || domain.IsRetiredModel(target) {
+				continue
+			}
 			var found bool
 			for _, dm := range geminicli.DefaultModels {
 				if dm.ID == requestedModel {
@@ -2960,12 +2972,15 @@ func (h *AccountHandler) respondAvailableModels(c *gin.Context, account *service
 		}
 
 		requestedModels := make([]string, 0, len(mapping))
-		for requestedModel := range mapping {
+		for requestedModel, target := range mapping {
+			if domain.IsRetiredModel(requestedModel) || domain.IsRetiredModel(target) {
+				continue
+			}
 			requestedModels = append(requestedModels, requestedModel)
 		}
 		sort.Strings(requestedModels)
 
-		var models []xai.Model
+		models := make([]xai.Model, 0, len(requestedModels))
 		for _, requestedModel := range requestedModels {
 			if defaultModel, found := defaultByID[requestedModel]; found {
 				models = append(models, defaultModel)
@@ -2995,6 +3010,9 @@ func (h *AccountHandler) respondAvailableModels(c *gin.Context, account *service
 		}
 		models := make([]claude.Model, 0, len(allowed))
 		for _, id := range allowed {
+			if domain.IsRetiredModel(id) {
+				continue
+			}
 			models = append(models, claude.Model{ID: id, Type: "model", DisplayName: id})
 		}
 		response.Success(c, models)
@@ -3017,8 +3035,11 @@ func (h *AccountHandler) respondAvailableModels(c *gin.Context, account *service
 	}
 
 	// Return mapped models (keys of the mapping are the available model IDs)
-	var models []claude.Model
-	for requestedModel := range mapping {
+	models := make([]claude.Model, 0, len(mapping))
+	for requestedModel, target := range mapping {
+		if domain.IsRetiredModel(requestedModel) || domain.IsRetiredModel(target) {
+			continue
+		}
 		// Try to find display info from default models
 		var found bool
 		for _, dm := range claude.DefaultModels {
@@ -3046,21 +3067,29 @@ func (h *AccountHandler) respondAvailableModels(c *gin.Context, account *service
 // which supplies defaults and compatibility aliases that the administrator did not configure.
 func antigravityAccountTestModels(rawMapping any) []antigravity.ClaudeModel {
 	var mappedIDs []string
-	switch mapping := rawMapping.(type) {
-	case map[string]any:
-		for id := range mapping {
-			if strings.TrimSpace(id) != "" && !strings.Contains(id, "*") {
-				mappedIDs = append(mappedIDs, id)
-			}
+	add := func(id, target string) {
+		if strings.TrimSpace(id) == "" || strings.Contains(id, "*") {
+			return
 		}
-	case map[string]string:
-		for id := range mapping {
-			if strings.TrimSpace(id) != "" && !strings.Contains(id, "*") {
-				mappedIDs = append(mappedIDs, id)
-			}
+		if mappedIDs == nil {
+			mappedIDs = []string{}
+		}
+		if !domain.IsRetiredModel(id) && !domain.IsRetiredModel(target) {
+			mappedIDs = append(mappedIDs, id)
 		}
 	}
-	if len(mappedIDs) == 0 {
+	switch mapping := rawMapping.(type) {
+	case map[string]any:
+		for id, value := range mapping {
+			target, _ := value.(string)
+			add(id, target)
+		}
+	case map[string]string:
+		for id, target := range mapping {
+			add(id, target)
+		}
+	}
+	if mappedIDs == nil {
 		return antigravity.DefaultModels()
 	}
 
@@ -3096,6 +3125,10 @@ func (h *AccountHandler) SyncUpstreamModels(c *gin.Context) {
 	account, err := h.adminService.GetAccount(c.Request.Context(), accountID)
 	if err != nil {
 		response.NotFound(c, "Account not found")
+		return
+	}
+	if account != nil && domain.IsCNProviderPlatform(strings.ToLower(strings.TrimSpace(account.Platform))) {
+		response.BadRequest(c, "This platform has been retired")
 		return
 	}
 
@@ -3145,6 +3178,10 @@ func (h *AccountHandler) SyncUpstreamModelsPreview(c *gin.Context) {
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.BadRequest(c, "Invalid request: "+err.Error())
+		return
+	}
+	if domain.IsCNProviderPlatform(strings.ToLower(strings.TrimSpace(req.Platform))) {
+		response.BadRequest(c, "This platform has been retired")
 		return
 	}
 	modelMapping := make(map[string]any, len(req.ModelMapping))

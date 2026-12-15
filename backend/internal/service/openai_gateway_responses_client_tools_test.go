@@ -108,7 +108,7 @@ func TestClearOpenAIResponsesClientToolMappingRemovesStaleContextState(t *testin
 	require.False(t, ok)
 }
 
-func TestDeepSeekResponsesForwardRestoresClientToolsStreaming(t *testing.T) {
+func TestOpenAIAPIKeyPassthroughForwardRestoresClientToolsStreaming(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	body := openAIClientToolsRequest(true)
 	recorder := httptest.NewRecorder()
@@ -129,12 +129,12 @@ func TestDeepSeekResponsesForwardRestoresClientToolsStreaming(t *testing.T) {
 	svc := openAIClientToolsTestService(upstream)
 	account := &Account{
 		ID:       5661,
-		Platform: PlatformDeepseek,
+		Platform: PlatformOpenAI,
 		Type:     AccountTypeAPIKey,
+		Extra:    map[string]any{"openai_passthrough": true},
 		Credentials: map[string]any{
-			"api_key":      "test-key",
-			"api_protocol": APIProtocolResponses,
-			"base_url":     "https://relay.example",
+			"api_key":  "test-key",
+			"base_url": "https://relay.example",
 		},
 	}
 
@@ -143,14 +143,14 @@ func TestDeepSeekResponsesForwardRestoresClientToolsStreaming(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, result)
 	assertOpenAIClientToolsLowered(t, upstream.lastBody)
-	require.Equal(t, "/responses", upstream.lastReq.URL.Path)
+	require.Equal(t, "/v1/responses", upstream.lastReq.URL.Path)
 	output := recorder.Body.String()
 	require.Contains(t, output, `"type":"custom_tool_call"`)
 	require.Contains(t, output, `"type":"response.custom_tool_call_input.done"`)
 	require.Contains(t, output, `"input":"pwd"`)
 }
 
-func TestDeepSeekAdaptiveResponsesForwardRestoresClientToolsNonStreaming(t *testing.T) {
+func TestOpenAIAPIKeyPassthroughForwardRestoresClientToolsNonStreaming(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	body := openAIClientToolsRequest(false)
 	recorder := httptest.NewRecorder()
@@ -168,14 +168,12 @@ func TestDeepSeekAdaptiveResponsesForwardRestoresClientToolsNonStreaming(t *test
 	svc := openAIClientToolsTestService(upstream)
 	account := &Account{
 		ID:       5662,
-		Platform: PlatformDeepseek,
+		Platform: PlatformOpenAI,
 		Type:     AccountTypeAPIKey,
+		Extra:    map[string]any{"openai_passthrough": true},
 		Credentials: map[string]any{
-			"api_key":      "test-key",
-			"api_protocol": APIProtocolAdaptive,
-			"api_base_urls": map[string]any{
-				APIProtocolResponses: "https://relay.example",
-			},
+			"api_key":  "test-key",
+			"base_url": "https://relay.example/v1",
 		},
 	}
 
@@ -184,14 +182,14 @@ func TestDeepSeekAdaptiveResponsesForwardRestoresClientToolsNonStreaming(t *test
 	require.NoError(t, err)
 	require.NotNil(t, result)
 	assertOpenAIClientToolsLowered(t, upstream.lastBody)
-	require.Equal(t, "/responses", upstream.lastReq.URL.Path)
+	require.Equal(t, "/v1/responses", upstream.lastReq.URL.Path)
 	require.Equal(t, "custom_tool_call", gjson.Get(recorder.Body.String(), "output.0.type").String())
 	require.Equal(t, "pwd", gjson.Get(recorder.Body.String(), "output.0.input").String())
 	require.Equal(t, "custom_tool_call", gjson.Get(recorder.Body.String(), "output.1.type").String())
 	require.Equal(t, "*** Begin Patch", gjson.Get(recorder.Body.String(), "output.1.input").String())
 }
 
-func TestDeepSeekResponsesCompactSkipsClientToolAdaptation(t *testing.T) {
+func TestOpenAIAPIKeyPassthroughResponsesCompactSkipsClientToolAdaptation(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	body := openAIClientToolsRequest(false)
 	recorder := httptest.NewRecorder()
@@ -206,12 +204,12 @@ func TestDeepSeekResponsesCompactSkipsClientToolAdaptation(t *testing.T) {
 	svc := openAIClientToolsTestService(upstream)
 	account := &Account{
 		ID:       5663,
-		Platform: PlatformDeepseek,
+		Platform: PlatformOpenAI,
 		Type:     AccountTypeAPIKey,
+		Extra:    map[string]any{"openai_passthrough": true},
 		Credentials: map[string]any{
-			"api_key":      "test-key",
-			"api_protocol": APIProtocolResponses,
-			"base_url":     "https://relay.example",
+			"api_key":  "test-key",
+			"base_url": "https://relay.example",
 		},
 	}
 
@@ -219,7 +217,7 @@ func TestDeepSeekResponsesCompactSkipsClientToolAdaptation(t *testing.T) {
 
 	require.NoError(t, err)
 	require.Equal(t, "custom", gjson.GetBytes(upstream.lastBody, "tools.0.type").String())
-	require.Equal(t, "/responses/compact", upstream.lastReq.URL.Path)
+	require.Equal(t, "/v1/responses/compact", upstream.lastReq.URL.Path)
 }
 
 func TestOpenAIPassthroughAPIKeyRestoresClientToolsNonStreaming(t *testing.T) {

@@ -37,18 +37,18 @@ func TestResolveCompositeModelOwnershipKeepsProviderAccountsIsolated(t *testing.
 			},
 			{
 				ID:       2,
-				Platform: PlatformDeepseek,
+				Platform: PlatformCline,
 				Credentials: map[string]any{
-					"model_mapping": map[string]any{"reasoning-alias": "deepseek-v4-pro"},
+					"model_mapping": map[string]any{"reasoning-alias": "gpt-5.4"},
 				},
 			},
 		},
 	}
 	svc := &GatewayService{accountRepo: repo}
 
-	deepSeekOwnership, err := svc.resolveCompositeModelOwnership(context.Background(), groupID, "reasoning-alias")
+	clineOwnership, err := svc.resolveCompositeModelOwnership(context.Background(), groupID, "reasoning-alias")
 	require.NoError(t, err)
-	require.Equal(t, CompositeModelOwnership{TargetPlatform: PlatformDeepseek, Matched: true, RequiredClaimStrength: CompositeClaimExplicit}, deepSeekOwnership)
+	require.Equal(t, CompositeModelOwnership{TargetPlatform: PlatformCline, Matched: true, RequiredClaimStrength: CompositeClaimExplicit}, clineOwnership)
 
 	openAIOwnership, err := svc.resolveCompositeModelOwnership(context.Background(), groupID, "gpt-public")
 	require.NoError(t, err)
@@ -101,7 +101,7 @@ func TestResolveCompositeModelOwnershipAllowsSamePlatformAndRejectsCrossPlatform
 		accounts: []Account{
 			{ID: 1, Platform: PlatformOpenAI, Credentials: map[string]any{"model_mapping": map[string]any{"shared-openai": "gpt-5", "ambiguous": "gpt-5"}}},
 			{ID: 2, Platform: PlatformOpenAI, Credentials: map[string]any{"model_mapping": map[string]any{"shared-openai": "gpt-5.1"}}},
-			{ID: 3, Platform: PlatformDeepseek, Credentials: map[string]any{"model_mapping": map[string]any{"ambiguous": "deepseek-v4-pro"}}},
+			{ID: 3, Platform: PlatformCline, Credentials: map[string]any{"model_mapping": map[string]any{"ambiguous": "gpt-5.4"}}},
 		},
 	}
 	svc := &GatewayService{accountRepo: repo}
@@ -116,7 +116,7 @@ func TestResolveCompositeModelOwnershipAllowsSamePlatformAndRejectsCrossPlatform
 	require.True(t, ambiguous.Matched)
 	require.False(t, ambiguous.Ambiguous)
 	require.Empty(t, ambiguous.TargetPlatform)
-	require.Equal(t, []string{PlatformDeepseek, PlatformOpenAI}, ambiguous.CandidatePlatforms)
+	require.Equal(t, []string{PlatformCline, PlatformOpenAI}, ambiguous.CandidatePlatforms)
 }
 
 // Scenario: 只有 OpenAI 网关族的 OAuth 声明方会被标记（API Key 上游可能兼容多协议，
@@ -126,7 +126,7 @@ func TestResolveCompositeModelOwnershipFlagsOpenAIGatewayOAuthClaimants(t *testi
 	repo := &compositeOwnershipAccountRepo{
 		accounts: []Account{
 			{ID: 1, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Credentials: map[string]any{"model_mapping": map[string]any{"gpt-6-astra": "gpt-6-astra"}}},
-			{ID: 2, Platform: PlatformDeepseek, Type: AccountTypeAPIKey, Credentials: map[string]any{"model_mapping": map[string]any{"gpt-6-astra": "deepseek-v4-pro", "apikey-only": "deepseek-v4-pro"}}},
+			{ID: 2, Platform: PlatformCline, Type: AccountTypeAPIKey, Credentials: map[string]any{"model_mapping": map[string]any{"gpt-6-astra": "gpt-5.4", "apikey-only": "gpt-5.4"}}},
 			{ID: 3, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Credentials: map[string]any{"model_mapping": map[string]any{"apikey-only": "gpt-5"}}},
 			// Antigravity 账号创建时会把默认映射（含 claude-*）写入 model_mapping。
 			{ID: 4, Platform: PlatformAntigravity, Type: AccountTypeOAuth, Credentials: map[string]any{"model_mapping": map[string]any{"claude-opus-4-8": "claude-opus-4-8"}}},
@@ -141,7 +141,7 @@ func TestResolveCompositeModelOwnershipFlagsOpenAIGatewayOAuthClaimants(t *testi
 	require.NoError(t, err)
 	require.Equal(t, CompositeModelOwnership{
 		Matched:                   true,
-		CandidatePlatforms:        []string{PlatformDeepseek, PlatformOpenAI},
+		CandidatePlatforms:        []string{PlatformCline, PlatformOpenAI},
 		RequiredClaimStrength:     CompositeClaimExplicit,
 		OpenAIGatewayOAuthClaimed: true,
 	}, withOAuth)
@@ -150,7 +150,7 @@ func TestResolveCompositeModelOwnershipFlagsOpenAIGatewayOAuthClaimants(t *testi
 	require.NoError(t, err)
 	require.Equal(t, CompositeModelOwnership{
 		Matched:               true,
-		CandidatePlatforms:    []string{PlatformDeepseek, PlatformOpenAI},
+		CandidatePlatforms:    []string{PlatformCline, PlatformOpenAI},
 		RequiredClaimStrength: CompositeClaimExplicit,
 	}, apiKeyOnly)
 
@@ -168,8 +168,8 @@ func TestNewGatewayServiceWiresCompositeModelOwnershipResolver(t *testing.T) {
 	repo := &compositeOwnershipAccountRepo{
 		accounts: []Account{{
 			ID:          1,
-			Platform:    PlatformDeepseek,
-			Credentials: map[string]any{"model_mapping": map[string]any{"reasoning-alias": "deepseek-v4-pro"}},
+			Platform:    PlatformCline,
+			Credentials: map[string]any{"model_mapping": map[string]any{"reasoning-alias": "gpt-5.4"}},
 		}},
 	}
 	resolver := NewCompositeRouteResolver(nil)
@@ -209,7 +209,7 @@ func TestNewGatewayServiceWiresCompositeModelOwnershipResolver(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, decision.Matched)
 	require.Equal(t, CompositeRouteSourceAccount, decision.Source)
-	require.Equal(t, PlatformDeepseek, decision.TargetPlatform)
+	require.Equal(t, PlatformCline, decision.TargetPlatform)
 }
 
 func TestDetectModelPlatform(t *testing.T) {
@@ -229,61 +229,38 @@ func TestDetectModelPlatform(t *testing.T) {
 		{name: "learnlm", model: "learnlm-2.0-flash-experimental", platform: PlatformGemini, ok: true},
 		{name: "grok", model: "grok-4", platform: PlatformGrok, ok: true},
 		{name: "xai prefix", model: "xai/grok-4", platform: PlatformGrok, ok: true},
-		{name: "kimi", model: "kimi-k2-thinking", platform: PlatformKimi, ok: true},
-		{name: "kimi code bare k3", model: "K3", platform: PlatformKimi, ok: true},
-		{name: "kimi code bare k3 256k", model: "k3-256k", platform: PlatformKimi, ok: true},
-		{name: "kimi code provider prefix", model: "kimi-code/k3", platform: PlatformKimi, ok: true},
-		{name: "moonshot prefix", model: "moonshot/moonshot-v1-32k", platform: PlatformKimi, ok: true},
-		{name: "zhipu", model: "glm-5.2", platform: PlatformZhipu, ok: true},
-		{name: "deepseek", model: "deepseek-v4-pro", platform: PlatformDeepseek, ok: true},
-		{name: "minimax", model: "MiniMax-M3", platform: PlatformMiniMax, ok: true},
-		{name: "minimax prefix", model: "minimax/MiniMax-M2.5", platform: PlatformMiniMax, ok: true},
-		{name: "abab legacy", model: "abab6.5-chat", platform: PlatformMiniMax, ok: true},
-		{name: "abab7 legacy", model: "abab7-chat-preview", platform: PlatformMiniMax, ok: true},
+		{name: "kimi", model: "kimi-k2-thinking", ok: false},
+		{name: "kimi code bare k3", model: "K3", ok: false},
+		{name: "kimi code bare k3 256k", model: "k3-256k", ok: false},
+		{name: "kimi code provider prefix", model: "kimi-code/k3", ok: false},
+		{name: "moonshot prefix", model: "moonshot/moonshot-v1-32k", ok: false},
+		{name: "zhipu", model: "glm-5.2", ok: false},
+		{name: "deepseek", model: "deepseek-v4-pro", ok: false},
+		{name: "minimax", model: "MiniMax-M3", ok: false},
+		{name: "minimax prefix", model: "minimax/MiniMax-M2.5", ok: false},
+		{name: "abab legacy", model: "abab6.5-chat", ok: false},
+		{name: "abab7 legacy", model: "abab7-chat-preview", ok: false},
 		{name: "jev", model: "jev-latest", platform: PlatformTypeSafe, ok: true},
 		{name: "typesafe prefix", model: "typesafe/jev-latest", platform: PlatformTypeSafe, ok: true},
 		{name: "abab unrelated namespace", model: "abab-other", ok: false},
-		{name: "kimi k31 pro", model: "k3.1-pro", platform: PlatformKimi, ok: true},
-		{name: "kimi k31 highspeed qualified", model: "kimi-code/K3.1-PRO-HIGHSPEED", platform: PlatformKimi, ok: true},
+		{name: "kimi k31 pro", model: "k3.1-pro", ok: false},
+		{name: "kimi k31 highspeed qualified", model: "kimi-code/K3.1-PRO-HIGHSPEED", ok: false},
 		{name: "unknown k31 alias", model: "k3.1", ok: false},
 		{name: "unknown k31 suffix", model: "k3.1-pro-preview", ok: false},
 		{name: "unknown k3 alias", model: "k3-preview", ok: false},
 		{name: "unknown", model: "llama-4-maverick", ok: false},
-		// --- 行为钉（设计决策，不是漏配）---
-		// DetectModelPlatform 刻意不加 ollama 分支（无 host 入参，ollama 转售
-		// gpt-oss/kimi-k2/glm/deepseek 家族与上方前缀规则直接冲突，按字面加
-		// 分支 = 静默错投）。以下用例钉住 ollama_cloud 默认目录
-		// （DefaultOllamaCloudModelIDs）中的典型模型名的当前返回：将来有人
-		// 「顺手加 ollama 分支」时这些用例会红灯，提示先回到该决策。
+		// 无 host 信息时不推测 Ollama Cloud，旧目录中的下线模型也不应命中其他平台。
 		{
 			name:     "ollama-cloud resale gpt-oss pins to openai (intentional: no ollama branch)",
 			model:    "gpt-oss:120b",
 			platform: PlatformOpenAI,
 			ok:       true,
 		},
-		{
-			name:     "ollama-cloud resale glm pins to zhipu (intentional: no ollama branch)",
-			model:    "glm-5.3",
-			platform: PlatformZhipu,
-			ok:       true,
-		},
-		{
-			name:     "ollama-cloud resale kimi pins to kimi (intentional: no ollama branch)",
-			model:    "kimi-k2.6",
-			platform: PlatformKimi,
-			ok:       true,
-		},
-		{
-			name:     "ollama-cloud resale deepseek pins to deepseek (intentional: no ollama branch)",
-			model:    "deepseek-v4.1-flash",
-			platform: PlatformDeepseek,
-			ok:       true,
-		},
-		{
-			name:  "ollama-cloud qwen stays unmatched (intentional: fail closed)",
-			model: "qwen3.5:397b",
-			ok:    false,
-		},
+		{name: "retired glm", model: "glm-5.3", ok: false},
+		{name: "retired kimi", model: "kimi-k2.6", ok: false},
+		{name: "retired deepseek", model: "deepseek-v4.1-flash", ok: false},
+		{name: "retired qwen", model: "qwen3.5:397b", ok: false},
+		{name: "retired under active provider", model: "openai/deepseek-chat", ok: false},
 	}
 
 	for _, tt := range tests {
@@ -317,13 +294,19 @@ func TestCompositeGroupSchedulerHasAllCanonicalPlatformBuckets(t *testing.T) {
 		platforms = append(platforms, platform)
 	}
 	require.ElementsMatch(t,
-		[]string{PlatformAnthropic, PlatformGemini, PlatformOpenAI, PlatformAntigravity, PlatformGrok, PlatformKimi, PlatformZhipu, PlatformDeepseek, PlatformMiniMax, PlatformOpenCodeGo, PlatformTypeSafe, PlatformCommandCode, PlatformCline, PlatformOllamaCloud},
+		[]string{PlatformAnthropic, PlatformGemini, PlatformOpenAI, PlatformAntigravity, PlatformGrok, PlatformOpenCodeGo, PlatformTypeSafe, PlatformCommandCode, PlatformCline, PlatformOllamaCloud},
 		platforms,
 	)
 }
 
-func TestCompositeConcretePlatformsIncludeCNProviders(t *testing.T) {
-	for _, platform := range []string{PlatformKimi, PlatformZhipu, PlatformDeepseek, PlatformMiniMax, PlatformOpenCodeGo, PlatformTypeSafe, PlatformCommandCode, PlatformCline} {
+func TestCompositeConcretePlatformsExcludeRetiredProviders(t *testing.T) {
+	for _, platform := range []string{PlatformKimi, PlatformZhipu, PlatformDeepseek, PlatformMiniMax} {
+		require.False(t, isConcreteRequestPlatform(platform), platform)
+		require.False(t, canCopyAccountsFromGroupPlatform(PlatformComposite, platform), platform)
+		_, err := compositeRouteFromInput(101, CompositeRouteInput{PublicModel: "router-model", TargetPlatform: platform})
+		require.Error(t, err, platform)
+	}
+	for _, platform := range []string{PlatformOpenCodeGo, PlatformTypeSafe, PlatformCommandCode, PlatformCline} {
 		require.True(t, isConcreteRequestPlatform(platform))
 		require.True(t, canCopyAccountsFromGroupPlatform(PlatformComposite, platform))
 	}
@@ -336,7 +319,7 @@ func TestCompositeConcretePlatformsIncludeOllamaCloud(t *testing.T) {
 	require.True(t, canCopyAccountsFromGroupPlatform(PlatformComposite, PlatformOllamaCloud))
 
 	route, err := compositeRouteFromInput(101, CompositeRouteInput{
-		PublicModel:    "qwen3-coder",
+		PublicModel:    "mistral-large-3:675b",
 		TargetPlatform: PlatformOllamaCloud,
 	})
 	require.NoError(t, err)

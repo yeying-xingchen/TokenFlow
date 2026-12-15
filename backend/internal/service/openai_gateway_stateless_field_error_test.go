@@ -65,14 +65,14 @@ func TestConversationStateless400OnlyReachableFromResponsesIngress(t *testing.T)
 	gin.SetMode(gin.TestMode)
 
 	newForcedResponsesAccount := func() *Account {
-		account := adaptiveProtocolTestAccount(PlatformDeepseek, nil)
+		account := adaptiveProtocolTestAccount(PlatformOllamaCloud, nil)
 		account.Credentials["api_protocol"] = APIProtocolResponses
 		account.Credentials["base_url"] = "http://responses.example"
 		return account
 	}
 
 	// CC / Messages 入站：conversation 被转换丢弃，请求照常出站。
-	for _, tc := range cnProtocolIngressCases() {
+	for _, tc := range gatewayProtocolIngressCases() {
 		if tc.name == "responses" {
 			continue
 		}
@@ -101,7 +101,7 @@ func TestConversationStateless400OnlyReachableFromResponsesIngress(t *testing.T)
 		upstream := &httpUpstreamRecorder{err: errors.New("must not reach upstream")}
 		svc := &OpenAIGatewayService{cfg: rawChatCompletionsTestConfig(), httpUpstream: upstream}
 
-		body := []byte(`{"model":"deepseek-v4.1-flash","conversation":"conv_x","input":"hi","stream":false}`)
+		body := []byte(`{"model":"gpt-oss:120b-cloud","conversation":"conv_x","input":"hi","stream":false}`)
 		c, rec, ctx := pricingPreflightContext("/v1/responses", body, nil)
 		_, err := svc.Forward(ctx, c, newForcedResponsesAccount(), body)
 

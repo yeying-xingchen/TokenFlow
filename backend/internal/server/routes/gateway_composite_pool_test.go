@@ -39,7 +39,7 @@ func newCompositePoolTestRouter(t *testing.T, terminal gin.HandlerFunc, ownershi
 	resolver := service.NewCompositeRouteResolver(compositeRouteRepoStub{})
 	resolver.SetModelOwnershipResolver(ownership.ResolveModelOwnership)
 	router.Use(compositeTargetPlatformMiddleware(resolver))
-	for _, path := range []string{"/v1/chat/completions", "/v1/messages", "/v1/responses", "/v1/contents/generations/tasks"} {
+	for _, path := range []string{"/v1/chat/completions", "/v1/messages", "/v1/responses", "/v1/videos/generations"} {
 		router.POST(path, terminal)
 	}
 	return router
@@ -52,7 +52,7 @@ func TestCompositeTargetPlatformMiddlewareWritesPoolDecision(t *testing.T) {
 	router := newCompositePoolTestRouter(t, func(c *gin.Context) {
 		seen = true
 		candidates := service.CompositeCandidatePlatformsFromContext(c.Request.Context())
-		require.Equal(t, []string{service.PlatformDeepseek, service.PlatformZhipu}, candidates)
+		require.Equal(t, []string{service.PlatformCline, service.PlatformCommandCode}, candidates)
 
 		_, resolved := service.ResolvedTargetPlatformFromContext(c.Request.Context())
 		require.False(t, resolved, "pool decision must not pin a single target platform")
@@ -63,19 +63,19 @@ func TestCompositeTargetPlatformMiddlewareWritesPoolDecision(t *testing.T) {
 
 		publicModel, ok := service.RequestedPublicModelFromContext(c.Request.Context())
 		require.True(t, ok)
-		require.Equal(t, "cn-alias", publicModel)
+		require.Equal(t, "pool-alias", publicModel)
 
 		_, upstream := service.ResolvedUpstreamModelFromContext(c.Request.Context())
 		require.False(t, upstream, "pool decision must not resolve an upstream model")
 
 		body, err := io.ReadAll(c.Request.Body)
 		require.NoError(t, err)
-		require.JSONEq(t, `{"model":"cn-alias","messages":[]}`, string(body),
+		require.JSONEq(t, `{"model":"pool-alias","messages":[]}`, string(body),
 			"pool request must keep the public model in the body")
 		c.Status(http.StatusNoContent)
-	}, compositePoolOwnershipStub{platforms: []string{service.PlatformZhipu, service.PlatformDeepseek}}, service.PlatformComposite)
+	}, compositePoolOwnershipStub{platforms: []string{service.PlatformCommandCode, service.PlatformCline}}, service.PlatformComposite)
 
-	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"cn-alias","messages":[]}`))
+	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"pool-alias","messages":[]}`))
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, req)
@@ -104,10 +104,31 @@ func TestCompositeTargetPlatformMiddlewareRejectsUnresolvedModel(t *testing.T) {
 	}
 }
 
-// 非文本端点（Seedance 任务等）由 handler 按自身平台语义处理：未解析的模型照常放行，
+func TestCompositeTargetPlatformMiddlewareRejectsRetiredModelsBeforePoolDispatch(t *testing.T) {
+	router := newCompositePoolTestRouter(t, func(c *gin.Context) {
+		t.Fatal("retired models must not reach the handler even when multiple accounts claim them")
+	}, compositePoolOwnershipStub{platforms: []string{service.PlatformOpenAI, service.PlatformOpenCodeGo}}, service.PlatformComposite)
+	for _, tc := range []struct{ path, model string }{
+		{"/v1/chat/completions", "openai/deepseek-chat"},
+		{"/v1/messages", "k3-256k"},
+		{"/v1/responses", "glm-5.2"},
+		{"/v1/videos/generations", "doubao-seedance-2-0"},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(`{"model":"`+tc.model+`"}`))
+			req.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, req)
+			require.Equal(t, http.StatusNotFound, w.Code, w.Body.String())
+			require.Contains(t, w.Body.String(), service.CompositeRouteReasonRetired)
+		})
+	}
+}
+
+// 视频生成等非文本端点由 handler 按自身平台语义处理，未解析的模型照常放行，
 // 不写目标平台/候选池、body 原样保留。
 func TestCompositeTargetPlatformMiddlewarePassesUnresolvedModelOnNonTextEndpoints(t *testing.T) {
-	const body = `{"model":"doubao-seedance-2-0","content":[{"type":"text","text":"cat"}]}`
+	const body = `{"model":"video-alias","content":[{"type":"text","text":"cat"}]}`
 	seen := false
 	router := newCompositePoolTestRouter(t, func(c *gin.Context) {
 		seen = true
@@ -120,7 +141,7 @@ func TestCompositeTargetPlatformMiddlewarePassesUnresolvedModelOnNonTextEndpoint
 		c.Status(http.StatusNoContent)
 	}, compositePoolOwnershipStub{}, service.PlatformComposite)
 
-	req := httptest.NewRequest(http.MethodPost, "/v1/contents/generations/tasks", strings.NewReader(body))
+	req := httptest.NewRequest(http.MethodPost, "/v1/videos/generations", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, req)
@@ -137,7 +158,7 @@ func TestCompositeTargetPlatformMiddlewareKeepsNonCompositeBehavior(t *testing.T
 		candidates := service.CompositeCandidatePlatformsFromContext(c.Request.Context())
 		require.Empty(t, candidates)
 		c.Status(http.StatusNoContent)
-	}, compositePoolOwnershipStub{platforms: []string{service.PlatformDeepseek}}, service.PlatformAnthropic)
+	}, compositePoolOwnershipStub{platforms: []string{service.PlatformCline}}, service.PlatformAnthropic)
 
 	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"weird-model"}`))
 	req.Header.Set("Content-Type", "application/json")
@@ -147,16 +168,16 @@ func TestCompositeTargetPlatformMiddlewareKeepsNonCompositeBehavior(t *testing.T
 	require.Equal(t, http.StatusNoContent, w.Code)
 }
 
-// 全部 7 类兼容族平台的任意非空子集池都必须进入 OpenAI 网关 handler；
+// 全部 6 个兼容族平台的任意非空子集池都必须进入 OpenAI 网关 handler；
 // 池大小不参与族判断。
 func TestDispatchOpenAICompatibleGatewayRoutesAllFamilyPoolSubsets(t *testing.T) {
 	family := []string{
 		service.PlatformOpenAI, service.PlatformGrok,
-		service.PlatformKimi, service.PlatformZhipu, service.PlatformDeepseek,
-		service.PlatformMiniMax, service.PlatformOpenCodeGo,
+		service.PlatformOpenCodeGo, service.PlatformCommandCode,
+		service.PlatformCline, service.PlatformOllamaCloud,
 	}
 	subsets := allNonEmptySubsets(family)
-	require.Len(t, subsets, 127)
+	require.Len(t, subsets, 63)
 	for _, subset := range subsets {
 		var openAI, generic int
 		c, _ := gin.CreateTestContext(httptest.NewRecorder())
@@ -170,15 +191,15 @@ func TestDispatchOpenAICompatibleGatewayRoutesAllFamilyPoolSubsets(t *testing.T)
 	}
 }
 
-// 单一 DeepSeek 目标与全兼容族池走同一个 OpenAI handler，不产生第二次选号
+// 单一 Cline 目标与全兼容族池走同一个 OpenAI handler，不产生第二次选号
 // 或不同 sticky 语义。
-func TestDispatchOpenAICompatibleGatewaySingleDeepSeekMatchesPoolFamily(t *testing.T) {
+func TestDispatchOpenAICompatibleGatewaySingleClineMatchesPoolFamily(t *testing.T) {
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
 	c.Set(string(servermiddleware.ContextKeyAPIKey), &service.APIKey{
 		Group: &service.Group{Platform: service.PlatformComposite},
 	})
-	c.Request = c.Request.WithContext(service.WithResolvedTargetPlatform(c.Request.Context(), service.PlatformDeepseek))
+	c.Request = c.Request.WithContext(service.WithResolvedTargetPlatform(c.Request.Context(), service.PlatformCline))
 
 	var openAI, generic int
 	dispatchOpenAICompatibleGateway(c,
@@ -193,10 +214,10 @@ func TestDispatchOpenAICompatibleGatewaySingleDeepSeekMatchesPoolFamily(t *testi
 // 的协议能力分发转发。
 func TestDispatchOpenAICompatibleGatewayRoutesCrossFamilyPoolToGeneric(t *testing.T) {
 	for _, subset := range [][]string{
-		{service.PlatformAnthropic, service.PlatformDeepseek},
+		{service.PlatformAnthropic, service.PlatformCline},
 		{service.PlatformOpenAI, service.PlatformGrok, service.PlatformGemini},
 		{service.PlatformAnthropic},
-		{service.PlatformAntigravity, service.PlatformKimi},
+		{service.PlatformAntigravity, service.PlatformOpenCodeGo},
 		{service.PlatformAnthropic, service.PlatformGemini, service.PlatformAntigravity},
 	} {
 		var openAI, generic int
@@ -263,7 +284,7 @@ func TestDispatchOpenAICompatibleCountTokensPoolAndSingle(t *testing.T) {
 	// 兼容族池（含 grok 候选）进 OpenAI CountTokens。
 	dispatchOpenAICompatibleCountTokens(newContext(func(c *gin.Context) {
 		c.Request = c.Request.WithContext(service.WithCompositeCandidatePlatforms(c.Request.Context(),
-			[]string{service.PlatformDeepseek, service.PlatformGrok}))
+			[]string{service.PlatformCline, service.PlatformGrok}))
 	}), handlers[0], handlers[1], handlers[2])
 	require.Equal(t, 1, compatible)
 	require.Zero(t, grok)
@@ -272,7 +293,7 @@ func TestDispatchOpenAICompatibleCountTokensPoolAndSingle(t *testing.T) {
 	// 跨族池落通用 CountTokens（generic 链路对不可计数账号按排除重选处理）。
 	c := newContext(func(c *gin.Context) {
 		c.Request = c.Request.WithContext(service.WithCompositeCandidatePlatforms(c.Request.Context(),
-			[]string{service.PlatformAnthropic, service.PlatformDeepseek}))
+			[]string{service.PlatformAnthropic, service.PlatformCline}))
 	})
 	compatible, grok, generic = 0, 0, 0
 	dispatchOpenAICompatibleCountTokens(c, handlers[0], handlers[1], handlers[2])
@@ -329,7 +350,7 @@ func TestDispatchOpenAICompatibleGatewayDefersToResolvedPinOverPool(t *testing.T
 		Group: &service.Group{Platform: service.PlatformComposite},
 	})
 	ctx := service.WithCompositeCandidatePlatforms(c.Request.Context(),
-		[]string{service.PlatformDeepseek, service.PlatformGemini})
+		[]string{service.PlatformCline, service.PlatformGemini})
 	ctx = service.WithResolvedTargetPlatform(ctx, service.PlatformGemini)
 	c.Request = c.Request.WithContext(ctx)
 
@@ -370,7 +391,7 @@ func TestCompositeTargetPlatformMiddlewareUsesAnthropicEnvelopeOnMessages(t *tes
 // 跨族池在 /v1/messages 上不再被 400 拒绝：混族池与全兼容族池一样按族归属
 // 分发（混族落通用 handler），信封由具体 handler 的错误路径决定。
 func TestCompositeCrossFamilyPoolFallsThroughOnMessagesAndChatCompletions(t *testing.T) {
-	crossFamily := []string{service.PlatformAnthropic, service.PlatformDeepseek}
+	crossFamily := []string{service.PlatformAnthropic, service.PlatformCline}
 
 	// /v1/messages：混族池落通用 handler，不再 400。
 	recorder := httptest.NewRecorder()
@@ -401,7 +422,7 @@ func TestCompositeCrossFamilyPoolFallsThroughOnMessagesAndChatCompletions(t *tes
 }
 
 // B1 解门禁后的完整路由行为（httptest engine + fake ownership resolver）：
-// 混族池（anthropic+kimi）POST /v1/messages 不再 400、进入 generic handler；
+// 混族池（anthropic+opencode_go）POST /v1/messages 不再 400、进入 generic handler；
 // 全 OpenAI 族池仍走 OpenAI handler（不回归）。
 func TestCompositePoolMessagesDispatchEndToEnd(t *testing.T) {
 	newRouter := func(ownership compositePoolOwnershipStub, openAI, generic gin.HandlerFunc) *gin.Engine {
@@ -428,10 +449,10 @@ func TestCompositePoolMessagesDispatchEndToEnd(t *testing.T) {
 
 	// 混族池：进入 generic handler（不再 400）。
 	genericCalled := false
-	router := newRouter(compositePoolOwnershipStub{platforms: []string{service.PlatformAnthropic, service.PlatformKimi}},
+	router := newRouter(compositePoolOwnershipStub{platforms: []string{service.PlatformAnthropic, service.PlatformOpenCodeGo}},
 		func(c *gin.Context) { t.Fatal("mixed pool must not enter the OpenAI handler") },
 		func(c *gin.Context) { genericCalled = true; c.Status(http.StatusNoContent) })
-	req := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(`{"model":"cn-alias","max_tokens":1,"messages":[]}`))
+	req := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(`{"model":"pool-alias","max_tokens":1,"messages":[]}`))
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, req)
@@ -440,10 +461,10 @@ func TestCompositePoolMessagesDispatchEndToEnd(t *testing.T) {
 
 	// 全 OpenAI 族池：仍走 OpenAI handler（不回归）。
 	openAICalled := false
-	router2 := newRouter(compositePoolOwnershipStub{platforms: []string{service.PlatformDeepseek, service.PlatformKimi}},
+	router2 := newRouter(compositePoolOwnershipStub{platforms: []string{service.PlatformCline, service.PlatformOpenCodeGo}},
 		func(c *gin.Context) { openAICalled = true; c.Status(http.StatusNoContent) },
 		func(c *gin.Context) { t.Fatal("all-OpenAI-family pool must not enter the generic handler") })
-	req2 := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(`{"model":"cn-alias","messages":[]}`))
+	req2 := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(`{"model":"pool-alias","messages":[]}`))
 	req2.Header.Set("Content-Type", "application/json")
 	w2 := httptest.NewRecorder()
 	router2.ServeHTTP(w2, req2)

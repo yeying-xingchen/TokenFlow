@@ -13,23 +13,23 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// P0-1 回归：非 composite 的国产/OpenCode/Ollama 分组（及无具体回退模型的账号）
+// P0-1 回归：非 composite 的 OpenCode/Ollama 分组（及无具体回退模型的账号）
 // 配置带显式单价的 "*" 通配卡片时，claude-* 请求必须按该显式单价入账，不得静默归零。
 func TestHostedModels_WildcardExplicitRateCardBillsExplicitRateNotZero(t *testing.T) {
 	catalog := `{
 		"claude-sonnet-4-5": {"input_cost_per_token": 3e-06, "output_cost_per_token": 15e-06, "litellm_provider": "anthropic", "mode": "chat"},
-		"qwen3.5:397b": {"input_cost_per_token": 0.60e-06, "output_cost_per_token": 3.60e-06, "litellm_provider": "ollama", "mode": "chat"}
+		"mistral-large-3:675b": {"input_cost_per_token": 0.50e-06, "output_cost_per_token": 1.50e-06, "litellm_provider": "ollama", "mode": "chat"}
 	}`
 	cfg := &config.Config{RunMode: config.RunModeStandard}
 	cfg.Default.RateMultiplier = 1
 	bs := NewBillingService(cfg, newStubPricingServiceFromJSON(t, catalog))
 
-	t.Run("non_composite_zhipu_per_request_wildcard_bills_per_request_rate", func(t *testing.T) {
+	t.Run("non_composite_opencode_per_request_wildcard_bills_per_request_rate", func(t *testing.T) {
 		groupID := int64(9601)
 		perReq := 0.05
 		group := &Group{
 			ID:             groupID,
-			Platform:       PlatformZhipu,
+			Platform:       PlatformOpenCodeGo,
 			Status:         StatusActive,
 			Hydrated:       true,
 			RateMultiplier: 1,
@@ -50,7 +50,7 @@ func TestHostedModels_WildcardExplicitRateCardBillsExplicitRateNotZero(t *testin
 		}
 		err := oaSvc.RecordUsage(context.Background(), &OpenAIRecordUsageInput{
 			Result: &OpenAIForwardResult{
-				RequestID:     "zhipu_wildcard_per_req",
+				RequestID:     "opencode_wildcard_per_req",
 				Model:         "claude-sonnet-4-5",
 				BillingModel:  "claude-sonnet-4-5",
 				UpstreamModel: "claude-sonnet-4-5",
@@ -58,8 +58,8 @@ func TestHostedModels_WildcardExplicitRateCardBillsExplicitRateNotZero(t *testin
 			},
 			APIKey:        apiKey,
 			User:          apiKey.User,
-			Account:       &Account{ID: 21, Platform: PlatformZhipu, Type: AccountTypeAPIKey},
-			QuotaPlatform: PlatformZhipu,
+			Account:       &Account{ID: 21, Platform: PlatformOpenCodeGo, Type: AccountTypeAPIKey},
+			QuotaPlatform: PlatformOpenCodeGo,
 		})
 		require.NoError(t, err)
 		require.NotNil(t, usageRepo.lastLog)
@@ -121,7 +121,7 @@ func TestHostedModels_WildcardExplicitRateCardBillsExplicitRateNotZero(t *testin
 			Status:   StatusActive,
 			GroupIDs: []int64{groupID},
 			ModelPricing: []ChannelModelPricing{
-				{Platform: PlatformOllamaCloud, Models: []string{"qwen3.5:397b"}, BillingMode: BillingModeToken, InputPrice: &specificIn, OutputPrice: &specificOut},
+				{Platform: PlatformOllamaCloud, Models: []string{"mistral-large-3:675b"}, BillingMode: BillingModeToken, InputPrice: &specificIn, OutputPrice: &specificOut},
 				{Platform: PlatformOllamaCloud, Models: []string{"*"}, BillingMode: BillingModeToken, InputPrice: &wildIn, OutputPrice: &wildOut},
 			},
 		}
@@ -142,8 +142,8 @@ func TestHostedModels_WildcardExplicitRateCardBillsExplicitRateNotZero(t *testin
 			Result: &OpenAIForwardResult{
 				RequestID:     "comp_concrete_wins",
 				Model:         "claude-sonnet-4-5",
-				BillingModel:  "qwen3.5:397b",
-				UpstreamModel: "qwen3.5:397b",
+				BillingModel:  "mistral-large-3:675b",
+				UpstreamModel: "mistral-large-3:675b",
 				Usage:         OpenAIUsage{InputTokens: 100_000, OutputTokens: 10_000},
 			},
 			APIKey:        apiKey,
@@ -157,7 +157,7 @@ func TestHostedModels_WildcardExplicitRateCardBillsExplicitRateNotZero(t *testin
 			},
 		})
 		require.NoError(t, err)
-		require.InDelta(t, 0.07, usageRepo.lastLog.TotalCost, 1e-9, "concrete qwen3.5:397b card ($0.07) must win over '*' ($0.65)")
+		require.InDelta(t, 0.07, usageRepo.lastLog.TotalCost, 1e-9, "concrete mistral-large-3:675b card ($0.07) must win over '*' ($0.65)")
 	})
 }
 
@@ -244,15 +244,15 @@ func TestCompositeGrokRuntimeCrossClientDefaultDoesNotHijackClaudeOrGPT(t *testi
 func TestCompositePool_DiagnosisAndOAuthPassthroughAndReasoningSuffix(t *testing.T) {
 	groupID := int64(9620)
 	resetAt := time.Now().Add(45 * time.Second)
-	zhipuAcc := Account{
+	openCodeAcc := Account{
 		ID:               9621,
-		Platform:         PlatformZhipu,
+		Platform:         PlatformOpenCodeGo,
 		Type:             AccountTypeAPIKey,
 		Status:           StatusActive,
 		Schedulable:      true,
 		GroupIDs:         []int64{groupID},
 		RateLimitResetAt: &resetAt,
-		Credentials:      map[string]any{"model_mapping": map[string]any{"glm-5.3": "glm-5.3", "gpt-5.4-high": "glm-5.3"}},
+		Credentials:      map[string]any{"model_mapping": map[string]any{"gpt-oss:120b": "gpt-5.6-luna", "gpt-5.4-high": "gpt-5.6-luna"}},
 	}
 	ollamaAcc := Account{
 		ID:               9622,
@@ -262,7 +262,7 @@ func TestCompositePool_DiagnosisAndOAuthPassthroughAndReasoningSuffix(t *testing
 		Schedulable:      true,
 		GroupIDs:         []int64{groupID},
 		RateLimitResetAt: &resetAt,
-		Credentials:      map[string]any{"model_mapping": map[string]any{"glm-5.3": "glm-5.3"}},
+		Credentials:      map[string]any{"model_mapping": map[string]any{"gpt-oss:120b": "gpt-oss:120b"}},
 	}
 	unrelatedOpenAIOAuth := Account{
 		ID:          9623,
@@ -274,7 +274,7 @@ func TestCompositePool_DiagnosisAndOAuthPassthroughAndReasoningSuffix(t *testing
 	}
 
 	scopedRepo := &compositeOwnershipScopedRepo{records: []compositeOwnershipScopedRecord{
-		{groupID: groupID, platform: PlatformZhipu, schedulable: true, account: zhipuAcc},
+		{groupID: groupID, platform: PlatformOpenCodeGo, schedulable: true, account: openCodeAcc},
 		{groupID: groupID, platform: PlatformOllamaCloud, schedulable: true, account: ollamaAcc},
 		{groupID: groupID, platform: PlatformOpenAI, schedulable: true, account: unrelatedOpenAIOAuth},
 	}}
@@ -282,19 +282,19 @@ func TestCompositePool_DiagnosisAndOAuthPassthroughAndReasoningSuffix(t *testing
 		Matched:               true,
 		Source:                CompositeRouteSourceAccountPool,
 		GroupID:               groupID,
-		PublicModel:           "glm-5.3",
-		CandidatePlatforms:    []string{PlatformOllamaCloud, PlatformZhipu},
+		PublicModel:           "gpt-oss:120b",
+		CandidatePlatforms:    []string{PlatformOllamaCloud, PlatformOpenCodeGo},
 		RequiredClaimStrength: CompositeClaimExplicit,
 	})
 
 	oaSvc := &OpenAIGatewayService{accountRepo: scopedRepo, cfg: &config.Config{}}
-	oaDiag := oaSvc.DiagnoseModelAvailabilityForPlatform(poolCtx, &groupID, "glm-5.3", PlatformOpenAI)
+	oaDiag := oaSvc.DiagnoseModelAvailabilityForPlatform(poolCtx, &groupID, "gpt-oss:120b", PlatformOpenAI)
 	require.True(t, oaDiag.HasAccountsInPool)
 	require.True(t, oaDiag.HasModelSupport, "transiently rate-limited pool must NOT diagnose HasModelSupport=false via unrelated openai OAuth account")
 	require.Greater(t, oaDiag.RetryAfterSeconds, 0)
 
 	gwSvc := &GatewayService{accountRepo: scopedRepo, cfg: &config.Config{}}
-	gwDiag := gwSvc.DiagnoseModelAvailabilityForPlatform(poolCtx, &groupID, "glm-5.3", PlatformComposite)
+	gwDiag := gwSvc.DiagnoseModelAvailabilityForPlatform(poolCtx, &groupID, "gpt-oss:120b", PlatformComposite)
 	require.True(t, gwDiag.HasAccountsInPool)
 	require.True(t, gwDiag.HasModelSupport)
 	require.Greater(t, gwDiag.RetryAfterSeconds, 0)
@@ -304,7 +304,7 @@ func TestCompositePool_DiagnosisAndOAuthPassthroughAndReasoningSuffix(t *testing
 		Source:                CompositeRouteSourceAccountPool,
 		GroupID:               groupID,
 		PublicModel:           "team-sonnet",
-		CandidatePlatforms:    []string{PlatformOpenAI, PlatformZhipu},
+		CandidatePlatforms:    []string{PlatformOpenAI, PlatformOpenCodeGo},
 		RequiredClaimStrength: CompositeClaimExplicit,
 	})
 	oauthPassthrough := &Account{
@@ -321,9 +321,9 @@ func TestCompositePool_DiagnosisAndOAuthPassthroughAndReasoningSuffix(t *testing
 		Source:                CompositeRouteSourceAccountPool,
 		GroupID:               groupID,
 		PublicModel:           "gpt-5.4-high",
-		CandidatePlatforms:    []string{PlatformOpenAI, PlatformZhipu},
+		CandidatePlatforms:    []string{PlatformOpenAI, PlatformOpenCodeGo},
 		RequiredClaimStrength: CompositeClaimExplicit,
 	})
-	require.True(t, openAISchedulingModelSupported(suffixPoolCtx, &zhipuAcc, "gpt-5.4", false),
+	require.True(t, openAISchedulingModelSupported(suffixPoolCtx, &openCodeAcc, "gpt-5.4", false),
 		"Messages suffix-normalized routingModel ('gpt-5.4') must still match public claim 'gpt-5.4-high'")
 }

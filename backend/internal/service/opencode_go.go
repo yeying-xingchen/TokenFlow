@@ -17,8 +17,8 @@ import (
 const (
 	openCodeGoUsagePath = "/usage"
 	// DefaultOpenCodeGoTestModel is the admin connection-test fallback when
-	// the UI does not pick a model. glm-5.3 is a Chat Completions catalog ID.
-	DefaultOpenCodeGoTestModel = "glm-5.3"
+	// the UI does not pick a model. Use an ID from the built-in Go catalog.
+	DefaultOpenCodeGoTestModel = "grok-4.7"
 
 	protocolRulesCredentialKey   = "protocol_rules"
 	maxProtocolRules             = 64
@@ -32,31 +32,8 @@ func DefaultOpenCodeGoModelIDs() []string {
 		"grok-4.7",
 		"grok-4.6",
 		"gpt-5.6-luna",
-		"glm-5.3-flash",
-		"glm-5.3",
-		"glm-5.2",
-		"glm-5.1",
-		"kimi-k3",
-		"kimi-k2.7-code",
-		"kimi-k2.6",
-		"longcat-2.0",
-		"deepseek-v4-pro",
-		"deepseek-v4-flash",
-		"deepseek-v4-flash-vision-exp",
-		"mimo-v2.5",
-		"mimo-v2.5-pro",
-		"minimax-m3",
-		"minimax-m2.7",
-		"minimax-m2.5",
 		"muse-spark-1.3-contributor",
 		"muse-spark-1.2-contributor",
-		"qwen3.8-max",
-		"qwen3.8-flash",
-		"qwen3.7-max",
-		"qwen3.7-plus",
-		"qwen3.6-plus",
-		"hy4-preview",
-		"hy3",
 		"omen-alpha",
 	}
 }
@@ -125,22 +102,16 @@ func DefaultOpenCodeGoProtocolRules() []ProtocolRule {
 		{Pattern: "grok-*", Protocol: APIProtocolResponses},
 		{Pattern: "gpt-*", Protocol: APIProtocolResponses},
 		{Pattern: "muse-spark-*", Protocol: APIProtocolResponses},
-		{Pattern: "minimax-*", Protocol: APIProtocolAnthropic},
-		{Pattern: "qwen*", Protocol: APIProtocolAnthropic},
 	}
 }
 
 // DefaultOpenCodeZenProtocolRules 对齐 https://opencode.ai/docs/zen/ 端点表：
-// GPT/Grok/Muse Spark → Responses，Claude/Qwen(除 qwen3.8-max) → Anthropic，
-// qwen3.8-max 及其余模型 → Chat Completions。
 func DefaultOpenCodeZenProtocolRules() []ProtocolRule {
 	return []ProtocolRule{
 		{Pattern: "grok-*", Protocol: APIProtocolResponses},
 		{Pattern: "gpt-*", Protocol: APIProtocolResponses},
 		{Pattern: "muse-spark-*", Protocol: APIProtocolResponses},
 		{Pattern: "claude-*", Protocol: APIProtocolAnthropic},
-		{Pattern: "qwen3.8-max", Protocol: APIProtocolChatCompletions},
-		{Pattern: "qwen*", Protocol: APIProtocolAnthropic},
 	}
 }
 

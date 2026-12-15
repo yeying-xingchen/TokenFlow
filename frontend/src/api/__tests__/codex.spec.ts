@@ -76,9 +76,9 @@ describe('Codex models API', () => {
         }
       })
     )
-    expect(result.modelCount).toBe(2)
+    expect(result.modelCount).toBe(1)
     expect(result.responseBytes).toBe(new TextEncoder().encode(JSON.stringify(manifest)).byteLength)
-    expect(JSON.parse(result.content)).toEqual(manifest)
+    expect(JSON.parse(result.content)).toEqual({ models: [manifest.models[0]] })
     expect(result.content).toContain('"effort": "xhigh"')
     expect(result.content).toContain('"input_modalities"')
     expect(result.content).toContain('"instructions_template"')

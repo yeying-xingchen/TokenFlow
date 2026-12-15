@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// 回归分组平台枚举:kimi/zhipu/deepseek/opencode_go/ollama_cloud 必须能通过
+// 回归分组平台枚举:opencode_go/ollama_cloud 必须能通过
 // Create/Update 的 binding 校验（历史 bug:调度/路由链路已支持这些平台,但 oneof
 // 白名单漏加,导致平台分组无法创建、账号"无可用分组"）;非法值仍须被拒。
 func bindGroupPlatformJSON(t *testing.T, target any, body string) error {
@@ -27,7 +27,7 @@ func bindGroupPlatformJSON(t *testing.T, target any, body string) error {
 func TestGroupPlatformBinding_AllowedPlatforms(t *testing.T) {
 	allowed := []string{
 		"anthropic", "openai", "gemini", "antigravity", "grok",
-		"kimi", "zhipu", "deepseek", "minimax", "opencode_go", "composite",
+		"opencode_go", "composite",
 		"typesafe",
 		"command_code", "cline", "ollama_cloud",
 	}
@@ -51,6 +51,7 @@ func TestGroupPlatformBinding_AllowedPlatforms(t *testing.T) {
 
 func TestGroupPlatformBinding_RejectsInvalidPlatforms(t *testing.T) {
 	invalid := []string{
+		"kimi", "zhipu", "deepseek", "minimax",
 		"moonshot", // 厂商别名,不是平台标识
 		"Kimi",     // 大小写敏感
 		"openai ",  // 尾随空格
@@ -74,7 +75,7 @@ func TestGroupPlatformBinding_RejectsInvalidPlatforms(t *testing.T) {
 }
 
 func TestCompositeRouteTargetPlatform_AllowsConcreteProviders(t *testing.T) {
-	for _, platform := range []string{"kimi", "zhipu", "deepseek", "minimax", "opencode_go", "typesafe", "command_code", "cline", "ollama_cloud"} {
+	for _, platform := range []string{"opencode_go", "typesafe", "command_code", "cline", "ollama_cloud"} {
 		var req CompositeRouteRequest
 		body := fmt.Sprintf(`{"public_model":"m","target_platform":%q}`, platform)
 		require.NoError(t, bindGroupPlatformJSON(t, &req, body))
@@ -82,7 +83,10 @@ func TestCompositeRouteTargetPlatform_AllowsConcreteProviders(t *testing.T) {
 	}
 }
 
-func TestCompositeRouteTargetPlatform_RejectsComposite(t *testing.T) {
-	var req CompositeRouteRequest
-	require.Error(t, bindGroupPlatformJSON(t, &req, `{"public_model":"m","target_platform":"composite"}`))
+func TestCompositeRouteTargetPlatform_RejectsCompositeAndRetired(t *testing.T) {
+	for _, platform := range []string{"composite", "kimi", "zhipu", "deepseek", "minimax"} {
+		var req CompositeRouteRequest
+		body := fmt.Sprintf(`{"public_model":"m","target_platform":%q}`, platform)
+		require.Error(t, bindGroupPlatformJSON(t, &req, body))
+	}
 }

@@ -155,7 +155,7 @@ func TestCompositeRouteResolverUsesAccountModelOwnershipForUnprefixedAlias(t *te
 	resolver.SetModelOwnershipResolver(func(_ context.Context, groupID int64, model string) (CompositeModelOwnership, error) {
 		require.Equal(t, int64(7), groupID)
 		require.Equal(t, "reasoning-alias", model)
-		return CompositeModelOwnership{TargetPlatform: PlatformDeepseek, Matched: true}, nil
+		return CompositeModelOwnership{TargetPlatform: PlatformCline, Matched: true}, nil
 	})
 
 	decision, err := resolver.Resolve(context.Background(), 7, "reasoning-alias", CompositeRouteEndpointChatCompletions)
@@ -163,14 +163,14 @@ func TestCompositeRouteResolverUsesAccountModelOwnershipForUnprefixedAlias(t *te
 	require.NoError(t, err)
 	require.True(t, decision.Matched)
 	require.Equal(t, CompositeRouteSourceAccount, decision.Source)
-	require.Equal(t, PlatformDeepseek, decision.TargetPlatform)
+	require.Equal(t, PlatformCline, decision.TargetPlatform)
 	require.Equal(t, "reasoning-alias", decision.UpstreamModel)
 }
 
 func TestCompositeRouteResolverAccountOwnershipOverridesBuiltInDetector(t *testing.T) {
 	resolver := NewCompositeRouteResolver(nil)
 	resolver.SetModelOwnershipResolver(func(context.Context, int64, string) (CompositeModelOwnership, error) {
-		return CompositeModelOwnership{TargetPlatform: PlatformDeepseek, Matched: true}, nil
+		return CompositeModelOwnership{TargetPlatform: PlatformCline, Matched: true}, nil
 	})
 
 	decision, err := resolver.Resolve(context.Background(), 7, "gpt-5", CompositeRouteEndpointResponses)
@@ -178,7 +178,7 @@ func TestCompositeRouteResolverAccountOwnershipOverridesBuiltInDetector(t *testi
 	require.NoError(t, err)
 	require.True(t, decision.Matched)
 	require.Equal(t, CompositeRouteSourceAccount, decision.Source)
-	require.Equal(t, PlatformDeepseek, decision.TargetPlatform)
+	require.Equal(t, PlatformCline, decision.TargetPlatform)
 }
 
 // Scenario: 显式路由保持最高优先级
@@ -196,7 +196,7 @@ func TestCompositeRouteResolverExplicitRouteBeatsAccountOwnership(t *testing.T) 
 		}},
 	})
 	resolver.SetModelOwnershipResolver(func(context.Context, int64, string) (CompositeModelOwnership, error) {
-		return CompositeModelOwnership{TargetPlatform: PlatformDeepseek, Matched: true}, nil
+		return CompositeModelOwnership{TargetPlatform: PlatformCline, Matched: true}, nil
 	})
 
 	decision, err := resolver.Resolve(context.Background(), 7, "reasoning-alias", CompositeRouteEndpointChatCompletions)
@@ -315,7 +315,7 @@ func TestCompositeRouteResolverPrefixEmptyUpstreamPassesThroughRequestedModel(t 
 			{
 				ID:             1,
 				GroupID:        7,
-				PublicModel:    "deepseek-v4",
+				PublicModel:    "gpt-4.1",
 				MatchType:      CompositeRouteMatchPrefix,
 				TargetPlatform: PlatformOpenAI,
 				UpstreamModel:  "", // 留空 = 透传
@@ -326,7 +326,7 @@ func TestCompositeRouteResolverPrefixEmptyUpstreamPassesThroughRequestedModel(t 
 		},
 	})
 
-	for _, model := range []string{"deepseek-v4-flash", "deepseek-v4-pro", "deepseek-v4"} {
+	for _, model := range []string{"gpt-4.1-mini", "gpt-4.1-nano", "gpt-4.1"} {
 		decision, err := resolver.Resolve(context.Background(), 7, model, CompositeRouteEndpointChatCompletions)
 		require.NoError(t, err)
 		require.True(t, decision.Matched, "model %q should match prefix route", model)
@@ -344,10 +344,10 @@ func TestCompositeRouteResolverPrefixExplicitUpstreamStillFixed(t *testing.T) {
 			{
 				ID:             1,
 				GroupID:        7,
-				PublicModel:    "deepseek-v4",
+				PublicModel:    "gpt-4.1",
 				MatchType:      CompositeRouteMatchPrefix,
 				TargetPlatform: PlatformOpenAI,
-				UpstreamModel:  "deepseek-chat",
+				UpstreamModel:  "gpt-4o-mini",
 				Endpoint:       CompositeRouteEndpointAny,
 				Priority:       100,
 				Enabled:        true,
@@ -355,11 +355,11 @@ func TestCompositeRouteResolverPrefixExplicitUpstreamStillFixed(t *testing.T) {
 		},
 	})
 
-	for _, model := range []string{"deepseek-v4-flash", "deepseek-v4-pro"} {
+	for _, model := range []string{"gpt-4.1-mini", "gpt-4.1-nano"} {
 		decision, err := resolver.Resolve(context.Background(), 7, model, CompositeRouteEndpointChatCompletions)
 		require.NoError(t, err)
 		require.True(t, decision.Matched)
-		require.Equal(t, "deepseek-chat", decision.UpstreamModel)
+		require.Equal(t, "gpt-4o-mini", decision.UpstreamModel)
 	}
 }
 
@@ -390,18 +390,43 @@ func TestCompositeRouteResolverIgnoresDisabledRoutesAndFallsBackToDetector(t *te
 	require.Nil(t, decision.Route)
 }
 
-func TestCompositeRouteResolverDetectsKimiCodeBareModels(t *testing.T) {
+func TestCompositeRouteResolverRejectsRetiredKimiCodeModels(t *testing.T) {
 	resolver := NewCompositeRouteResolver(nil)
 
-	for _, model := range []string{"k3", "k3-256k", "kimi-code/k3"} {
+	for _, model := range []string{"k3", "k3-256k", "kimi-code/k3", "k3.1-pro", "k3.1-pro-highspeed"} {
 		t.Run(model, func(t *testing.T) {
 			decision, err := resolver.Resolve(context.Background(), 7, model, CompositeRouteEndpointMessages)
 
 			require.NoError(t, err)
-			require.True(t, decision.Matched)
-			require.Equal(t, CompositeRouteSourceDetector, decision.Source)
-			require.Equal(t, PlatformKimi, decision.TargetPlatform)
-			require.Equal(t, model, decision.UpstreamModel)
+			require.False(t, decision.Matched)
+			require.Equal(t, CompositeRouteReasonRetired, decision.Reason)
+			require.Empty(t, decision.TargetPlatform)
+			require.Empty(t, decision.UpstreamModel)
+		})
+	}
+}
+
+func TestCompositeRouteResolverRetiredRoutesDoNotFallBack(t *testing.T) {
+	for _, tc := range []struct{ public, platform, upstream string }{
+		{"deepseek-chat", PlatformOpenAI, "gpt-5"},
+		{"gpt-5", PlatformOpenCodeGo, "openrouter/moonshotai/kimi-k2:free"},
+		{"gpt-5", PlatformDeepseek, "gpt-5"},
+	} {
+		t.Run(tc.platform, func(t *testing.T) {
+			resolver := NewCompositeRouteResolver(compositeRouteRepoStub{routes: []CompositeModelRoute{{
+				GroupID: 7, Enabled: true, MatchType: CompositeRouteMatchExact, Endpoint: CompositeRouteEndpointAny,
+				PublicModel: tc.public, TargetPlatform: tc.platform, UpstreamModel: tc.upstream,
+			}}})
+			resolver.SetModelOwnershipResolver(func(context.Context, int64, string) (CompositeModelOwnership, error) {
+				t.Fatal("a retired route must not fall through to account ownership")
+				return CompositeModelOwnership{}, nil
+			})
+			decision, err := resolver.Resolve(context.Background(), 7, tc.public, CompositeRouteEndpointResponses)
+			require.NoError(t, err)
+			require.False(t, decision.Matched)
+			require.Equal(t, CompositeRouteReasonRetired, decision.Reason)
+			require.Empty(t, decision.TargetPlatform)
+			require.Empty(t, decision.CandidatePlatforms)
 		})
 	}
 }

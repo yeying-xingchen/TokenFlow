@@ -442,7 +442,7 @@ describe('AccountUsageCell', () => {
   it.each([
     { name: '无 ollama_cloud_usage', usage: undefined },
     { name: 'eligible=false', usage: makeOllamaUsage(9004, { eligible: false }) }
-  ])('普通 kimi apikey 账号（$name）仍渲染 CN 子单元格', async ({ usage }) => {
+  ])('已下线的 kimi apikey 账号（$name）不提供探测入口', async ({ usage }) => {
     const wrapper = mount(AccountUsageCell, {
       props: {
         account: makeAccount({
@@ -454,15 +454,16 @@ describe('AccountUsageCell', () => {
         })
       },
       global: {
-        stubs: { ...cnUsageCellStubs, UsageProgressBar: true, AccountQuotaInfo: true }
+        stubs: { ...cnUsageCellStubs, OllamaCloudUsageCell: false, UsageProgressBar: true, AccountQuotaInfo: true }
       }
     })
 
     await flushPromises()
 
-    expect(wrapper.find('[data-test="cn-quota-cell"]').exists()).toBe(true)
-    expect(wrapper.find('[data-test="cn-balance-cell"]').exists()).toBe(true)
-    expect(wrapper.find('[data-test="embedded-ollama"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="cn-quota-cell"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="cn-balance-cell"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="ollama-cloud-usage-query"]').exists()).toBe(false)
+    expect(getUsage).not.toHaveBeenCalled()
   })
 
   // ollama_cloud 本体平台：eligible 由后端下发，api key 账号走通用 apikey 根
@@ -572,7 +573,7 @@ describe('AccountUsageCell', () => {
 
   it.each([
     { name: 'opencode_go（go 模式）', platform: 'opencode_go' as const, mode: 'go' },
-    { name: 'kimi（coding 模式）', platform: 'kimi' as const, mode: 'coding' }
+    { name: 'Command Code', platform: 'command_code' as const, mode: 'payg' }
   ])('OpenCode Go 不合格时（$name）仍渲染 CN 子单元格', async ({ platform, mode }) => {
     const wrapper = mount(AccountUsageCell, {
       props: {

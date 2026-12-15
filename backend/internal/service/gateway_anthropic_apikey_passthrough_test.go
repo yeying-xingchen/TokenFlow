@@ -1331,6 +1331,16 @@ func TestGatewayService_ParseSSEUsagePassthrough_NoopCases(t *testing.T) {
 	parseSSEUsagePassthrough(`{"type":"message_start"}`, nil)
 }
 
+func TestGatewayService_ParseSSEUsagePassthrough_EscapedUsageAndPlainDelta(t *testing.T) {
+	usage := &ClaudeUsage{}
+	parseSSEUsagePassthrough(`{"type":"message_start","message":{"\u0075sage":{"input_tokens":8}}}`, usage)
+	parseSSEUsagePassthrough(`{"type":"content_block_delta","delta":{"text":"usage"}}`, usage)
+	parseSSEUsagePassthrough(`{"type":"content_block_delta","delta":{"text":"ok"}}`, usage)
+	parseSSEUsagePassthrough(`{"type":"message_delta","usage":{"output_tokens":4}}`, usage)
+	require.Equal(t, 8, usage.InputTokens)
+	require.Equal(t, 4, usage.OutputTokens)
+}
+
 func TestGatewayService_ParseSSEUsagePassthrough_FallbackFromUsageNode(t *testing.T) {
 	usage := &ClaudeUsage{}
 	data := `{"type":"content_block_delta","usage":{"cached_tokens":6,"cache_creation":{"ephemeral_5m_input_tokens":2,"ephemeral_1h_input_tokens":1}}}`

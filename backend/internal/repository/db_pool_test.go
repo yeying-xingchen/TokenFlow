@@ -1,6 +1,7 @@
 package repository
 
 import (
+	"context"
 	"database/sql"
 	"testing"
 	"time"
@@ -10,6 +11,35 @@ import (
 
 	_ "github.com/lib/pq"
 )
+
+func TestOpenPostgresDriverConnectionOptions(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		password string
+		timing   bool
+		want     string
+	}{
+		{"explicit password reuses parsed options", "fixed", false, "at-open"},
+		{"implicit password retains per-connection lookup", "", false, "at-connect"},
+		{"timing retains its existing connector", "", true, "at-open"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// pq validates connect_timeout before dialing; use it to observe when
+			// the environment was read without opening a socket or exposing a password.
+			t.Setenv("PGCONNECT_TIMEOUT", "at-open")
+			cfg := &config.Config{Database: config.DatabaseConfig{
+				Host: "localhost", Port: 5432, User: "app", Password: tc.password, DBName: "app", SSLMode: "disable",
+			}}
+			cfg.Server.EnableServerTiming = tc.timing
+			drv, err := openPostgresDriver(cfg)
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = drv.Close() })
+
+			t.Setenv("PGCONNECT_TIMEOUT", "at-connect")
+			require.ErrorContains(t, drv.DB().PingContext(context.Background()), tc.want)
+		})
+	}
+}
 
 func TestClampDBPoolSettings(t *testing.T) {
 	tests := []struct {

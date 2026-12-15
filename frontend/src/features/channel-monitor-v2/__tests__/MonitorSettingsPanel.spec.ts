@@ -82,22 +82,22 @@ describe('MonitorSettingsPanel platform configuration', () => {
     expect(wrapper.findComponent(Select).props('options')).not.toContainEqual(expect.objectContaining({ value: 'openai' }))
 
     await wrapper.findComponent(Select).find('button').trigger('click')
-    const option = wrapper.findAll('[role="option"]').find((item) => item.text() === 'DeepSeek')!
+    const option = wrapper.findAll('[role="option"]').find((item) => item.text() === 'Grok')!
     await option.trigger('click')
     await button(wrapper, 'addPlatform').trigger('click')
     expect(button(wrapper, 'addPlatform').attributes('disabled')).toBeDefined()
     expect(wrapper.findComponent(Select).props('options')).not.toContainEqual(
-      expect.objectContaining({ value: 'deepseek' })
+      expect.objectContaining({ value: 'grok' })
     )
     const models = wrapper.findAll('input[type="text"]').at(-1)!
-    await models.setValue(' deepseek-chat, deepseek-reasoner, deepseek-chat ')
+    await models.setValue(' grok-4.7, grok-4.5, grok-4.7 ')
     await button(wrapper, 'save').trigger('click')
     await flushPromises()
 
     expect(mocks.updateConfig).toHaveBeenCalledWith({
       ...original,
       platforms: [...original.platforms, {
-        platform: 'deepseek', enabled: true, models: ['deepseek-chat', 'deepseek-reasoner'],
+        platform: 'grok', enabled: true, models: ['grok-4.5', 'grok-4.7'],
       }],
     })
     expect(button(wrapper, 'save').attributes('disabled')).toBeDefined()
@@ -106,9 +106,9 @@ describe('MonitorSettingsPanel platform configuration', () => {
     const persisted = mocks.updateConfig.mock.results[0].value
     wrapper.unmount()
     const reloaded = await panel(await persisted)
-    expect((reloaded.findAll('input[type="text"]').at(-1)!.element as HTMLInputElement).value).toBe('deepseek-chat, deepseek-reasoner')
+    expect((reloaded.findAll('input[type="text"]').at(-1)!.element as HTMLInputElement).value).toBe('grok-4.5, grok-4.7')
     expect(reloaded.findComponent(Select).props('options')).not.toContainEqual(
-      expect.objectContaining({ value: 'deepseek' })
+      expect.objectContaining({ value: 'grok' })
     )
     reloaded.unmount()
   })
@@ -116,12 +116,12 @@ describe('MonitorSettingsPanel platform configuration', () => {
   it('can start with no configured platforms and rejects duplicate additions', async () => {
     const wrapper = await panel({ ...config(), platforms: [] })
     expect(button(wrapper, 'addPlatform').attributes('disabled')).toBeDefined()
-    await add(wrapper, 'kimi')
-    await add(wrapper, 'kimi')
+    await add(wrapper, 'gemini')
+    await add(wrapper, 'gemini')
     await button(wrapper, 'save').trigger('click')
     await flushPromises()
     expect(mocks.updateConfig.mock.calls[0][0].platforms).toEqual([
-      { platform: 'kimi', enabled: true, models: [] },
+      { platform: 'gemini', enabled: true, models: [] },
     ])
     wrapper.unmount()
   })
@@ -129,12 +129,12 @@ describe('MonitorSettingsPanel platform configuration', () => {
   it('restores the server config and available options when saving fails', async () => {
     const wrapper = await panel()
     mocks.updateConfig.mockRejectedValueOnce(new Error('save failed'))
-    await add(wrapper, 'minimax')
+    await add(wrapper, 'opencode_go')
     await button(wrapper, 'save').trigger('click')
     await flushPromises()
     expect(mocks.showError).toHaveBeenCalledOnce()
     expect(wrapper.findComponent(Select).props('options')).toContainEqual(
-      expect.objectContaining({ value: 'minimax' })
+      expect.objectContaining({ value: 'opencode_go' })
     )
     expect(wrapper.findAll('input[type="text"]')).toHaveLength(2)
     expect(button(wrapper, 'save').attributes('disabled')).toBeDefined()

@@ -1,3 +1,5 @@
+import { isRetiredModel } from '@/constants/retiredModels'
+
 export interface CodexModelsManifestResult {
   content: string
   modelCount: number
@@ -56,6 +58,12 @@ export async function fetchCodexModelsManifest(
     throw new Error('Codex models response is not a valid manifest')
   }
 
+  payload.models = payload.models.filter(model => {
+    if (typeof model === 'string') return !isRetiredModel(model)
+    if (!model || typeof model !== 'object') return true
+    const { slug, id } = model as { slug?: string; id?: string }
+    return !(typeof slug === 'string' && isRetiredModel(slug)) && !(typeof id === 'string' && isRetiredModel(id))
+  })
   return {
     content: JSON.stringify(payload, null, 2),
     modelCount: payload.models.length,

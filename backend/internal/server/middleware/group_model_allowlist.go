@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/Wei-Shaw/sub2api/internal/domain"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/httputil"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/requestmodel"
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -31,6 +32,16 @@ import (
 func GroupModelAllowlist() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		apiKey, ok := GetAPIKeyFromContext(c)
+		// Stale API-key snapshots may still point at a removed platform. Never
+		// let them fall through the generic Anthropic/OpenAI dispatcher.
+		if ok && apiKey != nil && apiKey.Group != nil && domain.IsCNProviderPlatform(apiKey.Group.Platform) {
+			rejectRetiredModel(c)
+			return
+		}
+		if c.Request != nil && (domain.IsRetiredModel(groupModelAllowlistModelFromParams(c)) || domain.IsRetiredModel(c.Query("model"))) {
+			rejectRetiredModel(c)
+			return
+		}
 		if !ok || apiKey == nil || apiKey.Group == nil || !apiKey.Group.ModelAllowlistEnabled() {
 			c.Next()
 			return
@@ -86,6 +97,13 @@ func GroupModelAllowlist() gin.HandlerFunc {
 		groupModelAllowlistErrorWriter(c)(c, http.StatusNotFound, fmt.Sprintf("Model %q is not available for this group", blocked))
 		c.Abort()
 	}
+}
+
+func rejectRetiredModel(c *gin.Context) {
+	service.MarkOpsClientBusinessLimited(c, service.OpsClientBusinessLimitedReasonLocalModelConfiguration)
+	MarkIngressRejected(c, IngressRejectModelNotAllowed)
+	groupModelAllowlistErrorWriter(c)(c, http.StatusNotFound, "Model is no longer available")
+	c.Abort()
 }
 
 // isResponsesWebSocketRoute 判断当前请求是否命中 OpenAI Responses WebSocket

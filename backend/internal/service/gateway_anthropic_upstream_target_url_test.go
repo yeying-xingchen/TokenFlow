@@ -35,15 +35,15 @@ func TestAnthropicUpstreamTargetURL_VersionAwareForOllamaCloud(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "https://ollama.com/v1/messages", got)
 
-	kimi := &Account{
-		ID: 2, Platform: PlatformKimi, Type: AccountTypeAPIKey,
+	provider := &Account{
+		ID: 2, Platform: PlatformCommandCode, Type: AccountTypeAPIKey,
 		Credentials: map[string]any{
-			"api_key":      "kimi-key",
+			"api_key":      "test-key",
 			"api_protocol": APIProtocolAnthropic,
-			"base_url":     "https://api.moonshot.cn/anthropic",
+			"base_url":     "https://relay.example/anthropic",
 		},
 	}
-	got, err = svc.anthropicUpstreamTargetURL(kimi, "/v1/messages")
+	got, err = svc.anthropicUpstreamTargetURL(provider, "/v1/messages")
 	require.NoError(t, err)
-	require.Equal(t, "https://api.moonshot.cn/anthropic/v1/messages", got)
+	require.Equal(t, "https://relay.example/anthropic/v1/messages", got)
 }

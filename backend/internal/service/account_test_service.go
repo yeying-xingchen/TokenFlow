@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/domain"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/claude"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/geminicli"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
@@ -181,6 +182,9 @@ func (s *AccountTestService) SetOpenAIGatewayService(gateway *OpenAIGatewayServi
 // It only fills picker-only gaps (local display-name fallbacks, OAuth image choices)
 // on its own copy; the shared catalog and its cache stay untouched.
 func (s *AccountTestService) FetchOpenAIAccountModels(ctx context.Context, account *Account) ([]openai.Model, error) {
+	if account != nil && retiredAdminPlatform(account.Platform) {
+		return nil, errRetiredPlatform
+	}
 	if s == nil || s.openaiGatewayService == nil {
 		return nil, errors.New("OpenAI model discovery service is unavailable")
 	}
@@ -254,7 +258,14 @@ func (s *AccountTestService) FetchOpenAIAccountModels(ctx context.Context, accou
 			seen[publicID] = true
 		}
 	}
-	return payload.Data, nil
+	models := payload.Data[:0]
+	for _, model := range payload.Data {
+		if domain.IsRetiredModel(model.ID) || (account != nil && !account.IsOpenAIPassthroughEnabled() && domain.IsRetiredModel(account.GetMappedModel(model.ID))) {
+			continue
+		}
+		models = append(models, model)
+	}
+	return models, nil
 }
 
 // NewAccountTestService creates a new AccountTestService
@@ -356,6 +367,43 @@ func createTestPayload(modelID string) (map[string]any, error) {
 	return payload, nil
 }
 
+// Both direct and scheduled probes must reject legacy targets before dispatch,
+// including public aliases that resolve to a retired model.
+func validateAccountTestTarget(account *Account, modelID string) error {
+	if account == nil {
+		return ErrAccountNotFound
+	}
+	if retiredAdminPlatform(account.Platform) {
+		return errRetiredPlatform
+	}
+	modelID = strings.TrimSpace(modelID)
+	if modelID == "" {
+		switch {
+		case account.IsOllamaCloud():
+			modelID = defaultOllamaCloudTestModel(account)
+		case account.routesByModel() || account.RoutesProtocolByInbound():
+			modelID = account.providerDefaultTestModel()
+			if modelID == "" {
+				modelID = openai.DefaultTestModel
+			}
+		case account.IsOpenAI():
+			modelID = openai.DefaultTestModel
+		case account.Platform == PlatformAntigravity && account.Type != AccountTypeAPIKey:
+			modelID = defaultAntigravityTestModel
+		case account.IsGemini():
+			modelID = geminiDefaultTestModel(account)
+		case account.IsGrok():
+			modelID = grokDefaultResponsesModel
+		default:
+			modelID = claude.DefaultTestModel
+		}
+	}
+	if domain.IsRetiredModel(modelID) || domain.IsRetiredModel(account.GetMappedModel(modelID)) {
+		return errRetiredModel
+	}
+	return nil
+}
+
 // TestAccountConnection tests an account's connection by sending a test request
 // All account types use full Claude Code client characteristics, only auth header differs
 // modelID is optional - if empty, defaults to claude.DefaultTestModel
@@ -368,10 +416,28 @@ func (s *AccountTestService) TestAccountConnection(c *gin.Context, accountID int
 
 	// Get account
 	account, err := s.accountRepo.GetByID(ctx, accountID)
-	if err != nil {
+	if err != nil || account == nil {
 		return s.sendErrorAndEnd(c, "Account not found")
 	}
 	bindAccountTestPlatform(c, account)
+	modelID = strings.TrimSpace(modelID)
+	if account.IsOllamaCloud() && modelID == "" {
+		// Select once: mapping iteration order can change between validation and dispatch.
+		modelID = defaultOllamaCloudTestModel(account)
+	}
+	if account.IsGrok() && modelID == "" {
+		switch mode {
+		case AccountTestModeGrokImage:
+			modelID = "grok-imagine-image"
+		case AccountTestModeGrokVideo:
+			modelID = "grok-imagine-video"
+		case AccountTestModeGrokRealtime:
+			modelID = defaultGrokRealtimeTestModel
+		}
+	}
+	if err := validateAccountTestTarget(account, modelID); err != nil {
+		return s.sendErrorAndEnd(c, err.Error())
+	}
 
 	// Synthetic UI load-test accounts exercise the real SSE parsing and modal
 	// interactions, but intentionally do not send their placeholder credentials
@@ -394,7 +460,7 @@ func (s *AccountTestService) TestAccountConnection(c *gin.Context, accountID int
 		return s.testOllamaCloudAccountConnection(c, account, modelID, prompt)
 	}
 
-	// 按入站协议分流的多协议供应商（国产厂商等）：按账号协议选测试路径。
+	// 按入站协议分流的多协议供应商：按账号协议选测试路径。
 	if account.RoutesProtocolByInbound() {
 		switch account.GetAPIProtocol() {
 		case APIProtocolAdaptive:
@@ -439,8 +505,7 @@ func (s *AccountTestService) TestAccountConnection(c *gin.Context, accountID int
 // testModelRoutedAccountConnection probes the native endpoint for the selected
 // model on providers that route by model (see ProviderRoutingByModel). Adaptive
 // accounts (the default) follow the provider's protocol rules, e.g. OpenCode Go:
-// grok/gpt/muse-spark → Responses, minimax/qwen → Anthropic, everything else
-// (including deepseek-v4-flash) → Chat Completions. A pinned api_protocol
+// grok/gpt/muse-spark → Responses. A pinned api_protocol
 // overrides that catalog. Falling through to the generic Claude tester used
 // credentials.base_url + /v1/messages?beta=true, which 404s as HTML on
 // https://opencode.ai/zen/go/v1/v1/messages.
@@ -452,7 +517,10 @@ func (s *AccountTestService) testModelRoutedAccountConnection(c *gin.Context, ac
 	if testModelID == "" {
 		testModelID = openai.DefaultTestModel
 	}
-	testModelID = account.GetMappedModel(testModelID)
+	// Route by upstream model, but pass the public name to each probe below.
+	// Each probe applies model_mapping itself, exactly once.
+	requestedModelID := testModelID
+	testModelID = account.GetMappedModel(requestedModelID)
 	if account.IsOpenCodeGo() && IsOpenCodeUnsupportedModel(testModelID) {
 		return fmt.Errorf("model %q is not supported on OpenCode standard gateway (gemini models require Google SDK endpoint, jev models require System One endpoint)", testModelID)
 	}
@@ -463,11 +531,11 @@ func (s *AccountTestService) testModelRoutedAccountConnection(c *gin.Context, ac
 	}
 	switch protocol {
 	case APIProtocolAnthropic:
-		return s.testCNProviderAnthropicConnection(c, account, testModelID)
+		return s.testCNProviderAnthropicConnection(c, account, requestedModelID)
 	case APIProtocolResponses:
-		return s.testNativeResponsesConnection(c, account, testModelID)
+		return s.testNativeResponsesConnection(c, account, requestedModelID)
 	default:
-		return s.testCNProviderChatCompletionsConnection(c, account, testModelID, prompt)
+		return s.testCNProviderChatCompletionsConnection(c, account, requestedModelID, prompt)
 	}
 }
 
@@ -521,6 +589,12 @@ func (s *AccountTestService) testOllamaCloudAccountConnection(c *gin.Context, ac
 // OpenAI 测试模型（仅出现在未过保存期门禁的账号上，由上游报错暴露）。
 func defaultOllamaCloudTestModel(account *Account) string {
 	if models := ollamaCloudOutboundModelNames(account); len(models) > 0 {
+		for _, model := range models {
+			if !domain.IsRetiredModel(model) && !domain.IsRetiredModel(account.GetMappedModel(model)) {
+				return model
+			}
+		}
+		// Preserve the configured target for validation when none can be sent.
 		return models[0]
 	}
 	return openai.DefaultTestModel
@@ -3221,6 +3295,9 @@ func (s *AccountTestService) testOpenAIImageOAuth(c *gin.Context, ctx context.Co
 	applyOpenAIImagesDefaults(parsed)
 
 	upstreamModel := account.GetMappedModel(parsed.Model)
+	if domain.IsRetiredModel(upstreamModel) {
+		return s.sendErrorAndEnd(c, errRetiredModel.Error())
+	}
 	responsesBody, targetURL, err := buildOpenAIImagesOAuthPayload(parsed, upstreamModel)
 	if err != nil {
 		return s.sendErrorAndEnd(c, fmt.Sprintf("Failed to build image request: %s", err.Error()))

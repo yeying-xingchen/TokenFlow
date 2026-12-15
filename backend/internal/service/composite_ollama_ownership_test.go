@@ -76,7 +76,7 @@ func TestResolveCompositeModelOwnershipFindsOllamaCloudAlias(t *testing.T) {
 		group         = int64(7)
 		otherGroup    = int64(8)
 		alias         = "private-ollama-alias"
-		upstreamModel = "qwen3-coder"
+		upstreamModel = "gpt-oss:120b"
 	)
 	resolver, repo := newOllamaOwnershipResolver(
 		compositeOwnershipScopedRecord{
@@ -85,13 +85,13 @@ func TestResolveCompositeModelOwnershipFindsOllamaCloudAlias(t *testing.T) {
 		},
 		// 同组但 schedulable=false：配置态查询不得纳入。
 		compositeOwnershipScopedRecord{
-			groupID: group, platform: PlatformDeepseek, schedulable: false,
-			account: mappingAccount(163, PlatformDeepseek, alias, "deepseek-v4-pro"),
+			groupID: group, platform: PlatformCline, schedulable: false,
+			account: mappingAccount(163, PlatformCline, alias, "gpt-5.4"),
 		},
 		// 其他组的 schedulable 账号：组隔离不得纳入。
 		compositeOwnershipScopedRecord{
-			groupID: otherGroup, platform: PlatformDeepseek, schedulable: true,
-			account: mappingAccount(151, PlatformDeepseek, alias, "deepseek-v4-pro"),
+			groupID: otherGroup, platform: PlatformCline, schedulable: true,
+			account: mappingAccount(151, PlatformCline, alias, "gpt-5.4"),
 		},
 	)
 
@@ -106,13 +106,13 @@ func TestResolveCompositeModelOwnershipFindsOllamaCloudAlias(t *testing.T) {
 }
 
 // 最高价值反向对照用例：别名本身是 detector 能识别的真实模型名
-// （MiniMax-M3 → minimax、deepseek-flash → deepseek、k3 → kimi），组内唯一
+// （gpt-5 → openai、gemini-2.5-flash → gemini、claude-sonnet-4-5 → anthropic），组内唯一
 // 可调度账号是 ollama_cloud 的显式 mapping。ownership 查询漏掉 ollama_cloud
 // 时 Resolve 会回退 detector 并投到上述错误平台；补线后必须走账号目录声明
 // （Source=account，TargetPlatform=ollama_cloud），不得被 detector 冒领。
 func TestResolveCompositeModelOwnershipPrefersOllamaCloudOverDetector(t *testing.T) {
 	const group = int64(7)
-	for _, alias := range []string{"MiniMax-M3", "deepseek-flash", "k3"} {
+	for _, alias := range []string{"gpt-5", "gemini-2.5-flash", "claude-sonnet-4-5"} {
 		t.Run(alias, func(t *testing.T) {
 			detected, ok := DetectModelPlatform(alias)
 			require.True(t, ok, "反向对照别名必须能被 detector 命中")
@@ -153,7 +153,7 @@ func TestResolveCompositeModelOwnershipPrefersOllamaCloudOverDetector(t *testing
 func TestResolveCompositeModelOwnershipPoolsOllamaCloudWithStrongClaimer(t *testing.T) {
 	const (
 		group = int64(7)
-		alias = "MiniMax-M3"
+		alias = "gpt-5"
 	)
 	resolver, _ := newOllamaOwnershipResolver(
 		compositeOwnershipScopedRecord{
@@ -188,11 +188,11 @@ func TestResolveCompositeModelOwnershipSkipsUnschedulableOllamaCloud(t *testing.
 	resolver, repo := newOllamaOwnershipResolver(
 		compositeOwnershipScopedRecord{
 			groupID: 7, platform: PlatformOllamaCloud, schedulable: false,
-			account: mappingAccount(163, PlatformOllamaCloud, alias, "qwen3-coder"),
+			account: mappingAccount(163, PlatformOllamaCloud, alias, "gpt-oss:120b"),
 		},
 		compositeOwnershipScopedRecord{
 			groupID: 8, platform: PlatformOllamaCloud, schedulable: true,
-			account: mappingAccount(151, PlatformOllamaCloud, alias, "qwen3-coder"),
+			account: mappingAccount(151, PlatformOllamaCloud, alias, "gpt-oss:120b"),
 		},
 	)
 
@@ -212,13 +212,13 @@ func TestResolveCompositeModelOwnershipOllamaCloudAllowedModelsWithoutMapping(t 
 		ID:       171,
 		Platform: PlatformOllamaCloud,
 		Type:     AccountTypeAPIKey,
-		Extra:    map[string]any{OllamaCloudAllowedModelsExtraKey: []any{"qwen3.5:397b", "glm-5.1"}},
+		Extra:    map[string]any{OllamaCloudAllowedModelsExtraKey: []any{"mistral-large-3:675b", "nemotron-3-super"}},
 	}
 	resolver, _ := newOllamaOwnershipResolver(
 		compositeOwnershipScopedRecord{groupID: group, platform: PlatformOllamaCloud, schedulable: true, account: ollama},
 	)
 
-	for _, model := range []string{"qwen3.5:397b", "glm-5.1"} {
+	for _, model := range []string{"mistral-large-3:675b", "nemotron-3-super"} {
 		decision, err := resolver.Resolve(context.Background(), group, model, CompositeRouteEndpointResponses)
 		require.NoError(t, err)
 		require.True(t, decision.Matched, "model=%s", model)
@@ -226,6 +226,6 @@ func TestResolveCompositeModelOwnershipOllamaCloudAllowedModelsWithoutMapping(t 
 		require.Equal(t, PlatformOllamaCloud, decision.TargetPlatform, "model=%s", model)
 	}
 
-	require.Equal(t, CompositeClaimExplicit, CompositeAccountClaimStrength(&ollama, "glm-5.1"))
-	require.Equal(t, CompositeClaimNone, CompositeAccountClaimStrength(&ollama, "kimi-k3"), "清单外模型不得声明")
+	require.Equal(t, CompositeClaimExplicit, CompositeAccountClaimStrength(&ollama, "nemotron-3-super"))
+	require.Equal(t, CompositeClaimNone, CompositeAccountClaimStrength(&ollama, "gemma4:31b"), "清单外模型不得声明")
 }

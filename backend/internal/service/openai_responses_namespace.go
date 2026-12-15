@@ -289,12 +289,23 @@ func stripOpenAIResponsesInputNamespaces(body []byte, keepToolCallNamespaces boo
 	})
 }
 
+// An escaped letter in the ASCII key "namespace" must use a \u00XX escape.
+// Keep the structural lookup for possible matches, including escaped keys.
+func mayContainInputNamespace(raw string) bool {
+	return strings.Contains(raw, `"namespace"`) || strings.Contains(raw, `\u00`)
+}
+
 func stripOpenAIResponsesInputNamespacesWithOptions(body []byte, opts openAIResponsesInputNamespaceStripOptions) ([]byte, error) {
 	if !bytes.Contains(body, openAIResponsesNamespaceFieldBytes) {
 		return body, nil
 	}
 	input := parseRawJSONView(body).Get("input")
 	if !input.IsArray() {
+		return body, nil
+	}
+	// Codex declares namespace tools even when the history contains no
+	// namespace fields. Escaped keys still need the structural check below.
+	if !mayContainInputNamespace(input.Raw) {
 		return body, nil
 	}
 	// inputStart/inputEnd 是 input 数组在 body 里的字节区间。

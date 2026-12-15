@@ -1,88 +1,52 @@
 <template>
-  <div class="relative flex min-h-screen items-center justify-center overflow-hidden p-4">
-    <!-- Background -->
-    <div
-      class="absolute inset-0 bg-gradient-to-br from-gray-50 via-primary-50/30 to-gray-100 dark:from-dark-950 dark:via-dark-900 dark:to-dark-950"
-    ></div>
-
-    <!-- Decorative Elements -->
-    <div class="pointer-events-none absolute inset-0 overflow-hidden">
-      <!-- Gradient Orbs -->
-      <div
-        class="absolute -right-40 -top-40 h-80 w-80 rounded-full bg-primary-400/20 blur-3xl"
-      ></div>
-      <div
-        class="absolute -bottom-40 -left-40 h-80 w-80 rounded-full bg-primary-500/15 blur-3xl"
-      ></div>
-      <div
-        class="absolute left-1/2 top-1/2 h-96 w-96 -translate-x-1/2 -translate-y-1/2 rounded-full bg-primary-300/10 blur-3xl"
-      ></div>
-
-      <!-- Grid Pattern -->
-      <div
-        class="absolute inset-0 bg-[linear-gradient(rgba(20,184,166,0.03)_1px,transparent_1px),linear-gradient(90deg,rgba(20,184,166,0.03)_1px,transparent_1px)] bg-[size:64px_64px]"
-      ></div>
-    </div>
-
-    <!-- Content Container -->
-    <div class="relative z-10 w-full max-w-md">
-      <!-- Logo/Brand -->
-      <div class="mb-8 text-center">
-        <!-- Custom Logo or Default Logo -->
-        <template v-if="settingsLoaded">
-          <div
-            class="mb-4 inline-flex h-16 w-16 items-center justify-center overflow-hidden rounded-2xl shadow-lg shadow-primary-500/30"
-          >
-            <img :src="siteLogo || '/logo.svg'" alt="Logo" class="h-full w-full object-contain" />
-          </div>
-          <h1 class="text-gradient mb-2 text-3xl font-bold">
-            {{ siteName }}
-          </h1>
-          <p class="text-sm text-gray-500 dark:text-dark-400">
-            {{ siteSubtitle }}
-          </p>
-        </template>
+  <div class="relative isolate flex min-h-screen flex-col overflow-hidden bg-paper dark:bg-dark-950">
+    <header class="mx-auto flex h-[72px] w-full max-w-7xl shrink-0 items-center justify-between gap-4 px-5 sm:px-10">
+      <SiteBrand :name="appStore.siteName" :logo="siteLogo" />
+      <div class="flex items-center gap-2">
+        <LocaleSwitcher />
+        <ThemeToggle />
       </div>
-
-      <!-- Card Container -->
-      <div class="card-glass rounded-2xl p-8 shadow-glass">
+    </header>
+    <main class="mx-auto grid w-full max-w-7xl flex-1 items-center px-4 py-8 sm:px-10 lg:grid-cols-2">
+      <div class="hidden lg:block">
+        <img class="landscape pointer-events-none fixed right-0 top-1/2 -z-10 w-[86vw] max-w-none -translate-y-1/2" src="@/assets/river.webp" alt="" />
+        <h1 v-if="appStore.siteName === DEFAULT_SITE_NAME">
+          <img src="@/assets/wordmark.svg" :alt="appStore.siteName" class="-ml-2 w-52 dark:invert" />
+        </h1>
+        <h1 v-else class="max-w-md break-words font-display text-5xl font-bold">{{ appStore.siteName }}</h1>
+        <p class="mt-5 max-w-md text-balance break-words font-display text-2xl font-semibold">{{ subtitle }}</p>
+      </div>
+      <div class="mx-auto w-full max-w-md rounded-2xl border bg-white/95 p-6 shadow-glass-sm sm:p-9 dark:bg-dark-900/95">
         <slot />
+        <div v-if="$slots.footer" class="mt-6 text-center text-sm"><slot name="footer" /></div>
       </div>
-
-      <!-- Footer Links -->
-      <div class="mt-6 text-center text-sm">
-        <slot name="footer" />
-      </div>
-
-      <!-- Copyright -->
-      <div class="mt-8 text-center text-xs text-gray-400 dark:text-dark-500">
-        &copy; {{ currentYear }} {{ siteName }}. All rights reserved.
-      </div>
-    </div>
+    </main>
+    <footer class="py-6 text-center text-xs text-gray-500 dark:text-dark-400">
+      © {{ new Date().getFullYear() }} {{ appStore.siteName }} · {{ t('home.footer.allRightsReserved') }}
+    </footer>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores'
+import { DEFAULT_SITE_NAME, displaySubtitle } from '@/utils/branding'
 import { sanitizeUrl } from '@/utils/url'
+import LocaleSwitcher from '@/components/common/LocaleSwitcher.vue'
+import SiteBrand from './SiteBrand.vue'
+import ThemeToggle from './ThemeToggle.vue'
 
+const { t } = useI18n()
 const appStore = useAppStore()
-
-const siteName = computed(() => appStore.siteName || 'Sub2API')
 const siteLogo = computed(() => sanitizeUrl(appStore.siteLogo || '', { allowRelative: true, allowDataUrl: true }))
-const siteSubtitle = computed(() => appStore.cachedPublicSettings?.site_subtitle || 'Subscription to API Conversion Platform')
-const settingsLoaded = computed(() => appStore.publicSettingsLoaded)
-
-const currentYear = computed(() => new Date().getFullYear())
-
-onMounted(() => {
-  appStore.fetchPublicSettings()
-})
+const subtitle = computed(() => displaySubtitle(appStore.cachedPublicSettings?.site_subtitle) || t('home.heroSubtitle'))
+onMounted(() => appStore.fetchPublicSettings())
 </script>
 
 <style scoped>
-.text-gradient {
-  @apply bg-gradient-to-r from-primary-600 to-primary-500 bg-clip-text text-transparent;
+.landscape {
+  opacity: .46;
+  mask-image: linear-gradient(90deg, transparent 12%, black 68%);
 }
 </style>

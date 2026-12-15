@@ -9,10 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// buildSchedulerMetadataAccount 是调度候选的唯一投影出口，openAIAccountSkipReason
-// 按 SupportsOpenAIEndpointCapability 判 capability_mismatch。Seedance 分支直接读
-// credentials.openai_capabilities 且不走「未配置即放行」，所以该键一旦被裁掉，
-// Seedance 账号在选号阶段必然被剔除，而 /v1/models 走 DB 全量仍会列出模型。
+// 调度快照应保留显式端点限制，避免仅支持 embeddings 的账号被选中处理对话请求。
 func TestSchedulerMetadataKeepsOpenAICapabilities(t *testing.T) {
 	account := service.Account{
 		ID:       1,
@@ -21,15 +18,16 @@ func TestSchedulerMetadataKeepsOpenAICapabilities(t *testing.T) {
 		Credentials: map[string]any{
 			"api_key":             "sk-test",
 			"base_url":            "https://relay.example.com/api/v3",
-			"openai_capabilities": []string{"seedance"},
+			"openai_capabilities": []string{"embeddings"},
 		},
 	}
 
 	projected := buildSchedulerMetadataAccount(account)
 
-	require.Equal(t, []string{"seedance"}, projected.Credentials["openai_capabilities"])
+	require.Equal(t, []string{"embeddings"}, projected.Credentials["openai_capabilities"])
 	require.Equal(t, "https://relay.example.com/api/v3", projected.Credentials["base_url"])
-	require.True(t, projected.SupportsOpenAIEndpointCapability(service.OpenAIEndpointCapabilitySeedance))
+	require.True(t, projected.SupportsOpenAIEndpointCapability(service.OpenAIEndpointCapabilityEmbeddings))
+	require.False(t, projected.SupportsOpenAIEndpointCapability(service.OpenAIEndpointCapabilityChatCompletions))
 }
 
 func TestSchedulerMetadataDropsUnlistedCredentials(t *testing.T) {
@@ -40,14 +38,14 @@ func TestSchedulerMetadataDropsUnlistedCredentials(t *testing.T) {
 		Credentials: map[string]any{
 			"api_key":             "sk-test",
 			"base_url":            "https://relay.example.com/api/v3",
-			"openai_capabilities": []string{"seedance"},
-			"model_mapping":       map[string]string{"seedance-2-5": "doubao-seedance-2-5-260628"},
+			"openai_capabilities": []string{"embeddings"},
+			"model_mapping":       map[string]string{"embed-alias": "text-embedding-3-small"},
 			"unlisted_secret":     "drop-me",
 		},
 	}
 
 	projected := buildSchedulerMetadataAccount(account)
 
-	require.Equal(t, map[string]string{"seedance-2-5": "doubao-seedance-2-5-260628"}, projected.Credentials["model_mapping"])
+	require.Equal(t, map[string]string{"embed-alias": "text-embedding-3-small"}, projected.Credentials["model_mapping"])
 	require.NotContains(t, projected.Credentials, "unlisted_secret")
 }

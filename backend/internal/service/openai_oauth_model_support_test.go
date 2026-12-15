@@ -72,23 +72,25 @@ func TestIsModelSupported_OpenAIOAuthEmptyMapping_RejectsForeignModels(t *testin
 	}
 }
 
-func TestIsModelSupported_OpenAIOAuthExplicitMappingUnchanged(t *testing.T) {
+func TestIsModelSupported_ExplicitMappingCannotRestoreRetiredModels(t *testing.T) {
 	account := newOpenAIOAuthAccountForModelTest()
 	account.Credentials = map[string]any{
 		"model_mapping": map[string]any{
 			"deepseek-v4":        "gpt-5.4",
 			"k3.1-pro":           "gpt-5.4",
 			"k3.1-pro-highspeed": "gpt-5.4",
-			"k3":                 "gpt-5.4", // 显式映射优先：bare k3 仍可被账号声明支持
+			"k3":                 "gpt-5.4",
+			"legacy-alias":       "openrouter/moonshotai/kimi-k2:free",
+			"active-alias":       "gpt-5.4",
 		},
 	}
 
-	// 显式映射沿用原有语义：命中映射即支持，未命中即不支持。
-	require.True(t, account.IsModelSupported("deepseek-v4"))
-	require.True(t, account.IsModelSupported("k3"))
-	require.True(t, account.IsModelSupported("k3.1-pro"))
-	require.True(t, account.IsModelSupported("k3.1-pro-highspeed"))
-	require.False(t, account.IsModelSupported("glm-4.7"))
+	// 下线判定覆盖请求名与映射目标，并保留未下线别名的白名单语义。
+	for _, model := range []string{"deepseek-v4", "k3", "k3.1-pro", "k3.1-pro-highspeed", "legacy-alias"} {
+		require.False(t, account.IsModelSupported(model), model)
+	}
+	require.True(t, account.IsModelSupported("active-alias"))
+	require.False(t, account.IsModelSupported("unknown-alias"))
 }
 
 func TestIsModelSupported_OpenAIOAuthPassthroughRejectsForeignModels(t *testing.T) {
@@ -114,7 +116,7 @@ func TestIsModelSupported_OpenAIOAuthPassthroughRejectsForeignModels(t *testing.
 	require.False(t, setupToken.IsModelSupported("claude-fable-5-1"))
 }
 
-func TestIsModelSupported_OpenAIAPIKeyPassthroughAllowsForeignModels(t *testing.T) {
+func TestIsModelSupported_OpenAIAPIKeyPassthroughRejectsRetiredModels(t *testing.T) {
 	account := &Account{
 		ID:       4,
 		Platform: PlatformOpenAI,
@@ -122,9 +124,10 @@ func TestIsModelSupported_OpenAIAPIKeyPassthroughAllowsForeignModels(t *testing.
 		Extra:    map[string]any{"openai_passthrough": true},
 	}
 
-	// API Key 透传的上游由 base_url 决定，可能正是服务 claude-*/deepseek-* 的中转站。
+	// API Key 透传仍允许未下线的第三方模型。
 	require.True(t, account.IsModelSupported("claude-fable-5-1"))
-	require.True(t, account.IsModelSupported("deepseek-v4"))
+	require.False(t, account.IsModelSupported("deepseek-v4"))
+	require.False(t, account.IsModelSupported("openrouter/qwen/qwen3-coder:free"))
 }
 
 func TestIsModelSupported_OpenAIOAuthPassthroughIgnoresLeftoverMapping(t *testing.T) {
@@ -141,22 +144,28 @@ func TestIsModelSupported_OpenAIOAuthPassthroughIgnoresLeftoverMapping(t *testin
 	require.True(t, account.IsModelSupported("my-custom-alias"), "透传应放行不在残留白名单中的自定义别名")
 }
 
-func TestIsModelSupported_OpenAIAPIKeyEmptyMappingAllowsAll(t *testing.T) {
+func TestIsModelSupported_OpenAIAPIKeyEmptyMappingExcludesRetiredModels(t *testing.T) {
 	account := &Account{
 		ID:       2,
 		Platform: PlatformOpenAI,
 		Type:     AccountTypeAPIKey,
 	}
 
-	// API Key 账号（第三方 OpenAI 兼容上游）可服务任意别名，语义不变。
-	require.True(t, account.IsModelSupported("deepseek-v4"))
+	require.False(t, account.IsModelSupported("deepseek-v4"))
+	require.True(t, account.IsModelSupported("my-custom-alias"))
 	require.True(t, account.IsModelSupported("gpt-5.4"))
 }
 
-func TestIsModelSupported_NonOpenAIPlatformsUnchanged(t *testing.T) {
+func TestIsModelSupported_RetiredModelsAndPlatformsUnavailable(t *testing.T) {
 	anthropic := &Account{ID: 3, Platform: PlatformAnthropic, Type: AccountTypeOAuth}
 	require.True(t, anthropic.IsModelSupported("claude-sonnet-4-6"))
-	require.True(t, anthropic.IsModelSupported("deepseek-v4"))
+	require.False(t, anthropic.IsModelSupported("deepseek-v4"))
+	for _, platform := range []string{PlatformKimi, PlatformZhipu, PlatformDeepseek, PlatformMiniMax} {
+		account := &Account{Platform: platform, Type: AccountTypeAPIKey, Credentials: map[string]any{
+			"model_mapping": map[string]any{"gpt-5.4": "gpt-5.4"},
+		}}
+		require.False(t, account.IsModelSupported("gpt-5.4"), platform)
+	}
 }
 
 func TestIsOpenAIOAuthServableModel(t *testing.T) {

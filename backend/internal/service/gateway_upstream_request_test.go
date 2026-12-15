@@ -26,7 +26,7 @@ func TestAnthropicMessagesCredentialAllowed(t *testing.T) {
 		{PlatformAnthropic, AccountTypeBedrock, true},
 		{PlatformTypeSafe, AccountTypeOAuth, true},
 		{PlatformOpenAI, AccountTypeAPIKey, true},
-		{PlatformDeepseek, AccountTypeAPIKey, true},
+		{PlatformOllamaCloud, AccountTypeAPIKey, true},
 		{PlatformOpenAI, AccountTypeOAuth, false},
 		{PlatformOpenAI, AccountTypeSetupToken, false},
 		{PlatformGrok, AccountTypeOAuth, false},

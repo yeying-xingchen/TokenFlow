@@ -6,10 +6,10 @@ package service
 //   - OpenAI 与开源模型提供 /chat/completions，多数也提供 /responses。
 // 每个模型支持的端点由 /models 的 supported_endpoints 给出（公开接口），网关据此在
 // 模型支持入站协议时同协议直通（见 model_protocol_catalog.go）；目录就绪前使用下面的
-// 内置规则。模型名可带厂商前缀（如 deepseek/deepseek-v4-flash），原样发往上游。
+// 内置规则。模型名可带厂商前缀（如 openai/gpt-4.1-mini），原样发往上游。
 
 // DefaultCommandCodeTestModel 是管理端连接测试未指定模型时使用的模型（Chat Completions）。
-const DefaultCommandCodeTestModel = "deepseek/deepseek-v4-flash"
+const DefaultCommandCodeTestModel = "openai/gpt-4.1-mini"
 
 // DefaultCommandCodeProtocolRules 是 Command Code 的内置分流表：Claude 只走 Anthropic；
 // GPT 同时支持 Responses 与 Chat Completions（入站同协议直通，其余入站首选 Responses）；

@@ -117,7 +117,7 @@ func TestOllamaCloudPreflightAndBilling_WildcardMultiplierCardAndBillingGroup(t 
 
 func TestPreviousResponseDBRecheck_ErrAccountNotFoundDeletesBindingInPool(t *testing.T) {
 	groupID := int64(9301)
-	poolCtx := WithCompositeCandidatePlatforms(context.Background(), []string{PlatformDeepseek, PlatformOpenAI})
+	poolCtx := WithCompositeCandidatePlatforms(context.Background(), []string{PlatformCline, PlatformOpenAI})
 
 	staleSnapAcc := Account{
 		ID:          9302,
@@ -190,22 +190,22 @@ func TestSelectAccountWithLoadAwareness_FallbackCompositeResolvesBeforeChannelRe
 		Hydrated: true,
 	}
 
-	dsAcc := Account{
+	clineAcc := Account{
 		ID:          9503,
-		Platform:    PlatformDeepseek,
+		Platform:    PlatformCline,
 		Type:        AccountTypeAPIKey,
 		Status:      StatusActive,
 		Schedulable: true,
 		Concurrency: 2,
 		GroupIDs:    []int64{fallbackID},
 		Credentials: map[string]any{
-			"api_key":       "sk-ds",
-			"model_mapping": map[string]any{"shared-model": "deepseek-chat"},
+			"api_key":       "sk-cline",
+			"model_mapping": map[string]any{"shared-model": "gpt-4.1-mini"},
 		},
 	}
 
 	// Channel on fallbackGroup restricts models and has a restricted mapping on anthropic,
-	// while deepseek's shared-model is explicitly priced and allowed.
+	// while cline's shared-model is explicitly priced and allowed.
 	price := 1e-6
 	ch := Channel{
 		ID:             9510,
@@ -213,7 +213,7 @@ func TestSelectAccountWithLoadAwareness_FallbackCompositeResolvesBeforeChannelRe
 		RestrictModels: true,
 		GroupIDs:       []int64{fallbackID},
 		ModelPricing: []ChannelModelPricing{{
-			Platform:    PlatformDeepseek,
+			Platform:    PlatformCline,
 			Models:      []string{"shared-model"},
 			BillingMode: BillingModeToken,
 			InputPrice:  &price,
@@ -230,7 +230,7 @@ func TestSelectAccountWithLoadAwareness_FallbackCompositeResolvesBeforeChannelRe
 	resolver.SetModelOwnershipResolver(func(context.Context, int64, string) (CompositeModelOwnership, error) {
 		return CompositeModelOwnership{
 			Matched:               true,
-			TargetPlatform:        PlatformDeepseek,
+			TargetPlatform:        PlatformCline,
 			RequiredClaimStrength: CompositeClaimExplicit,
 		}, nil
 	})
@@ -239,7 +239,7 @@ func TestSelectAccountWithLoadAwareness_FallbackCompositeResolvesBeforeChannelRe
 		primaryID:  primaryGroup,
 		fallbackID: fallbackGroup,
 	}}
-	accRepo := &stubGatewayAccountRepo{accounts: []Account{dsAcc}}
+	accRepo := &stubGatewayAccountRepo{accounts: []Account{clineAcc}}
 	cfg := &config.Config{RunMode: config.RunModeStandard}
 	svc := &GatewayService{
 		cfg:               cfg,
@@ -249,7 +249,7 @@ func TestSelectAccountWithLoadAwareness_FallbackCompositeResolvesBeforeChannelRe
 		compositeResolver: resolver,
 	}
 
-	// Non-Claude-Code request on primaryID falls back to fallbackID (composite -> deepseek).
+	// Non-Claude-Code request on primaryID falls back to fallbackID (composite -> cline).
 	// Before the fix, checkChannelPricingRestriction ran before resolvePlatform with no target
 	// platform in ctx, matched the anthropic channel mapping, and falsely rejected the request.
 	ctx := context.WithValue(context.Background(), ctxkey.Group, primaryGroup)
@@ -257,12 +257,12 @@ func TestSelectAccountWithLoadAwareness_FallbackCompositeResolvesBeforeChannelRe
 	require.NoError(t, err)
 	require.NotNil(t, sel)
 	require.NotNil(t, sel.Account)
-	require.Equal(t, dsAcc.ID, sel.Account.ID)
+	require.Equal(t, clineAcc.ID, sel.Account.ID)
 	require.NotNil(t, sel.EffectiveGroup)
 	require.Equal(t, fallbackID, sel.EffectiveGroup.ID)
 	gotPlatform, ok := ResolvedTargetPlatformFromContext(sel.SelectionCtx)
 	require.True(t, ok)
-	require.Equal(t, PlatformDeepseek, gotPlatform)
+	require.Equal(t, PlatformCline, gotPlatform)
 }
 
 type r7NotFoundAccountRepo struct {

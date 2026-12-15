@@ -2351,6 +2351,51 @@ func TestAdminService_CreateGroup_CodexModelsManifestConfigDisabledAccepted(t *t
 	require.False(t, repo.created.CodexModelsManifestConfig.Enabled)
 }
 
+func TestAdminService_CreateGroup_CodexTicketPreference(t *testing.T) {
+	for _, tc := range []struct {
+		platform string
+		enabled  bool
+		want     bool
+	}{
+		{PlatformOpenAI, false, false},
+		{PlatformOpenAI, true, true},
+		{PlatformComposite, true, false},
+		{PlatformAnthropic, true, false},
+	} {
+		repo := &groupRepoStubForAdmin{}
+		svc := &adminServiceImpl{groupRepo: repo}
+		_, err := svc.CreateGroup(context.Background(), &CreateGroupInput{
+			Name: "test", Platform: tc.platform, RateMultiplier: 1, CodexTicketEnabled: tc.enabled,
+		})
+		require.NoError(t, err)
+		require.Equal(t, tc.want, repo.created.CodexTicketEnabled, tc.platform)
+	}
+}
+
+func TestAdminService_UpdateGroup_CodexTicketPreference(t *testing.T) {
+	yes, no := true, false
+	for _, tc := range []struct {
+		name    string
+		initial bool
+		update  UpdateGroupInput
+		want    bool
+	}{
+		{"enable", false, UpdateGroupInput{CodexTicketEnabled: &yes}, true},
+		{"explicit disable", true, UpdateGroupInput{CodexTicketEnabled: &no}, false},
+		{"unrelated edit", true, UpdateGroupInput{Name: "new name"}, true},
+		{"change platform", true, UpdateGroupInput{Platform: PlatformAnthropic}, false},
+		{"unsupported platform", false, UpdateGroupInput{Platform: PlatformComposite, CodexTicketEnabled: &yes}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := &groupRepoStubForAdmin{getByID: &Group{ID: 7, Platform: PlatformOpenAI, Status: StatusActive, CodexTicketEnabled: tc.initial}}
+			svc := &adminServiceImpl{groupRepo: repo}
+			_, err := svc.UpdateGroup(context.Background(), 7, &tc.update)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, repo.updated.CodexTicketEnabled)
+		})
+	}
+}
+
 func TestAdminService_CreateGroup_NormalizesForceOpenAIUltrafastByPlatform(t *testing.T) {
 	for _, tt := range []struct {
 		name     string

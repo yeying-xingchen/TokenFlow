@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/domain"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/servertiming"
 	"github.com/tidwall/gjson"
 )
@@ -170,14 +171,8 @@ type providerAdapter struct {
 var providerAdapters = map[string]providerAdapter{
 	MonitorProviderOpenAI: providerOpenAIChatAdapter,
 	MonitorProviderGrok:   providerGrokChatAdapter,
-	// 国产 3 家（配额模式引入）：均为 OpenAI 兼容 Chat Completions，
-	// 仅智谱路径前缀不同（/api/paas/v4/chat/completions）。
-	MonitorProviderKimi:     providerKimiChatAdapter,
-	MonitorProviderZhipu:    providerZhipuChatAdapter,
-	MonitorProviderDeepseek: providerDeepseekChatAdapter,
-	MonitorProviderMiniMax:  providerMiniMaxChatAdapter,
 	// ollama_cloud：官方 OpenAI 兼容 Chat Completions（/v1/chat/completions），
-	// 与国产 3 家同构；api_mode 仍只支持 chat_completions（responses 探活
+	// api_mode 仍只支持 chat_completions（responses 探活
 	// 仅 openai，见 validateAPIMode）。
 	MonitorProviderOllamaCloud: providerOllamaCloudChatAdapter,
 	MonitorProviderAnthropic: {
@@ -221,18 +216,6 @@ var providerOpenAIChatAdapter = newOpenAICompatibleChatAdapter(providerOpenAIPat
 
 //nolint:gochecknoglobals // 适配器表是只读静态数据，初始化后不变更。
 var providerGrokChatAdapter = newOpenAICompatibleChatAdapter(providerGrokPath)
-
-//nolint:gochecknoglobals // 适配器表是只读静态数据，初始化后不变更。
-var providerKimiChatAdapter = newOpenAICompatibleChatAdapter(providerOpenAIPath)
-
-//nolint:gochecknoglobals // 适配器表是只读静态数据，初始化后不变更。
-var providerZhipuChatAdapter = newOpenAICompatibleChatAdapter(providerZhipuPath)
-
-//nolint:gochecknoglobals // 适配器表是只读静态数据，初始化后不变更。
-var providerDeepseekChatAdapter = newOpenAICompatibleChatAdapter(providerOpenAIPath)
-
-//nolint:gochecknoglobals // 适配器表是只读静态数据，初始化后不变更。
-var providerMiniMaxChatAdapter = newOpenAICompatibleChatAdapter(providerOpenAIPath)
 
 //nolint:gochecknoglobals // 适配器表是只读静态数据，初始化后不变更。
 var providerOllamaCloudChatAdapter = newOpenAICompatibleChatAdapter(providerOpenAIPath)
@@ -304,7 +287,7 @@ func callProvider(ctx context.Context, provider, endpoint, apiKey, model, prompt
 		return "", "", 0, err
 	}
 	headers := mergeHeaders(adapter.buildHeaders(apiKey), opts)
-	full := joinURL(endpoint, monitorRequestPath(provider, endpoint, adapter, model))
+	full := joinURL(endpoint, adapter.buildPath(model))
 	respBytes, status, err := postRawJSON(ctx, full, body, headers)
 	if err != nil {
 		return "", "", status, err
@@ -412,6 +395,9 @@ func mergeHeaders(base map[string]string, opts *CheckOptions) map[string]string 
 //
 // 任何 mode 返回的 []byte 都已经是合法 JSON，可直接送入 postRawJSON。
 func buildRequestBody(adapter providerAdapter, provider, apiMode, model, prompt string, opts *CheckOptions) ([]byte, error) {
+	if domain.IsRetiredModel(model) {
+		return nil, errRetiredModel
+	}
 	mode := bodyOverrideMode(opts)
 
 	if mode == MonitorBodyOverrideModeReplace {
@@ -465,11 +451,6 @@ var bodyMergeKeyDenyList = map[string]map[string]bool{
 	MonitorProviderGrok:      {"model": true, "messages": true, "stream": true},
 	MonitorProviderAnthropic: {"model": true, "messages": true},
 	MonitorProviderGemini:    {"contents": true},
-	// 国产 3 家与 OpenAI Chat Completions 同构。
-	MonitorProviderKimi:     {"model": true, "messages": true, "stream": true},
-	MonitorProviderZhipu:    {"model": true, "messages": true, "stream": true},
-	MonitorProviderDeepseek: {"model": true, "messages": true, "stream": true},
-	MonitorProviderMiniMax:  {"model": true, "messages": true, "stream": true},
 	// ollama_cloud 同为 OpenAI Chat Completions 同构。
 	MonitorProviderOllamaCloud: {"model": true, "messages": true, "stream": true},
 }
@@ -493,7 +474,6 @@ func bodyMergeDenyKey(provider, apiMode string) string {
 func isOpenAICompatibleChatProvider(provider string) bool {
 	switch provider {
 	case MonitorProviderOpenAI, MonitorProviderGrok,
-		MonitorProviderKimi, MonitorProviderZhipu, MonitorProviderDeepseek, MonitorProviderMiniMax,
 		MonitorProviderOllamaCloud:
 		return true
 	default:
@@ -502,6 +482,9 @@ func isOpenAICompatibleChatProvider(provider string) bool {
 }
 
 func validateReplaceRequestBody(provider, apiMode string, body map[string]any) error {
+	if domain.IsRetiredModel(stringFromAny(body["model"])) {
+		return errRetiredModel
+	}
 	if !isOpenAICompatibleChatProvider(provider) {
 		return nil
 	}
@@ -564,37 +547,6 @@ func postRawJSON(ctx context.Context, fullURL string, payload []byte, headers ma
 		return nil, resp.StatusCode, fmt.Errorf("read body: %w", err)
 	}
 	return respBody, resp.StatusCode, nil
-}
-
-// monitorRequestPath 返回探测请求路径。智谱按 endpoint 区分：
-//   - 已带 /paas/v4（含 Coding Plan 的 /api/coding/paas/v4）：只追加 /chat/completions
-//   - 官方域名根地址：/api/paas/v4/chat/completions
-//   - 中转站 / 本站网关：只暴露 OpenAI 兼容的 /v1/chat/completions，与 Kimi / DeepSeek 一致
-func monitorRequestPath(provider, endpoint string, adapter providerAdapter, model string) string {
-	if provider != MonitorProviderZhipu {
-		return adapter.buildPath(model)
-	}
-	u, err := url.Parse(strings.TrimSpace(endpoint))
-	if err != nil {
-		return providerOpenAIPath
-	}
-	if strings.Contains(u.EscapedPath(), "/paas/v4") {
-		return "/chat/completions"
-	}
-	if isZhipuOfficialHost(u) {
-		return adapter.buildPath(model)
-	}
-	return providerOpenAIPath
-}
-
-func isZhipuOfficialHost(u *url.URL) bool {
-	host := strings.ToLower(u.Hostname())
-	for _, official := range []string{"bigmodel.cn", "z.ai"} {
-		if host == official || strings.HasSuffix(host, "."+official) {
-			return true
-		}
-	}
-	return false
 }
 
 // joinURL 保留 base 的上游路径前缀，并避免重复追加已有的 API 路径前缀。

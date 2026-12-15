@@ -1,5 +1,5 @@
 /**
- * Admin CN providers (Kimi / Zhipu / DeepSeek) API endpoints.
+ * Admin providers (OpenCode Go / Command Code / Cline) API endpoints.
  * Coding-plan rolling-window quota probe + payg balance probe.
  */
 
@@ -28,13 +28,13 @@ export interface CNProviderQuotaProbeResult {
   balance?: CNProviderBalanceResult
 }
 
-/** 单币种余额明细（deepseek 双币种账号含 CNY + USD 两条）。 */
+/** 单币种余额明细。 */
 export interface CNProviderBalanceEntry {
   currency: string
   balance: number
 }
 
-/** payg 余额探测结果（kimi / deepseek），对齐后端 CNProviderBalanceResult。 */
+/** payg 余额探测结果（Command Code / Cline），对齐后端 CNProviderBalanceResult。 */
 export interface CNProviderBalanceResult {
   provider: string
   success: boolean
@@ -53,7 +53,7 @@ export interface CNProviderBalanceResult {
 /** 查询 Coding Plan 滚动窗口用量（5h + weekly）。 */
 export async function queryQuota(id: number): Promise<CNProviderQuotaProbeResult> {
   const { data } = await apiClient.get<CNProviderQuotaProbeResult>(
-    `/admin/cn-providers/accounts/${id}/quota`
+    `/admin/accounts/${id}/provider-quota`
   )
   return data
 }
@@ -61,7 +61,7 @@ export async function queryQuota(id: number): Promise<CNProviderQuotaProbeResult
 /** 查询 payg 账号余额。 */
 export async function queryBalance(id: number): Promise<CNProviderBalanceResult> {
   const { data } = await apiClient.get<CNProviderBalanceResult>(
-    `/admin/cn-providers/accounts/${id}/balance`
+    `/admin/accounts/${id}/provider-balance`
   )
   return data
 }

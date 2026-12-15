@@ -4,17 +4,18 @@ vi.mock('@/api/admin/accounts', () => ({
   getAntigravityDefaultModelMapping: vi.fn()
 }))
 
-import { buildModelMappingObject, claudeModels, getModelsByPlatform, getPresetMappingsByPlatform, splitModelMappingObject } from '../useModelWhitelist'
+import { allModels, buildModelMappingObject, claudeModels, getModelsByPlatform, getPresetMappingsByPlatform, splitModelMappingObject } from '../useModelWhitelist'
 import { BUILTIN_PLATFORM_CATALOG, resetPlatformCatalog, setPlatformCatalog } from '@/constants/platformCatalog'
 
 describe('useModelWhitelist', () => {
-  it('Kimi Coding Plan model options include exact K3.1 IDs', () => {
-    for (const platform of ['kimi', 'moonshot']) {
-      const models = getModelsByPlatform(platform)
-      expect(models).toContain('k3.1-pro')
-      expect(models).toContain('k3.1-pro-highspeed')
-      expect(models).not.toContain('k3.1')
+  it('removes retired families from platform and aggregate recommendations', () => {
+    for (const platform of ['kimi', 'moonshot', 'deepseek', 'minimax', 'zhipu', 'doubao', 'qwen']) {
+      expect(getModelsByPlatform(platform)).toEqual([])
+      expect(getPresetMappingsByPlatform(platform)).toEqual([])
     }
+    expect(getModelsByPlatform('opencode_go')).toContain('muse-spark-1.3-contributor')
+    const models = [...allModels.map(model => model.value), ...getModelsByPlatform('opencode_go'), ...getModelsByPlatform('ollama_cloud')]
+    expect(models.join(',')).not.toMatch(/deepseek|kimi|qwen|glm-|moonshot|doubao|seedance|minimax|longcat|mimo-|hy[34]/i)
   })
 
   // ollama_cloud 与后端同源静态表（backend/internal/service/ollama_cloud_models.go
@@ -22,25 +23,12 @@ describe('useModelWhitelist', () => {
   // 两侧各有测试钉住（对侧：ollama_cloud_models_test.go），改任一侧须同步另一侧。
   const ollamaCloudBackendCatalog = [
     'nemotron-3-super',
-    'glm-5.3',
     'gpt-oss:120b',
-    'glm-5.3-flash',
-    'kimi-k2.6',
-    'kimi-k3',
-    'deepseek-v4.1-flash',
-    'minimax-m2.7',
     'mistral-large-3:675b',
-    'glm-5.1',
-    'glm-5.2',
     'gpt-oss:20b',
-    'qwen3.5:397b',
-    'kimi-k2.7-code',
     'nemotron-3-nano:30b',
-    'minimax-m3',
     'gemma4:31b',
     'nemotron-3-ultra',
-    'deepseek-v4-flash:0731',
-    'deepseek-v4-pro:0813'
   ]
 
   it('ollama_cloud 模型列表与后端 DefaultOllamaCloudModelIDs 同一集合', () => {
@@ -79,7 +67,7 @@ describe('useModelWhitelist', () => {
     })
     try {
       expect(getModelsByPlatform('acme_router')).toEqual([])
-      expect(getModelsByPlatform('kimi').length).toBeGreaterThan(0)
+      expect(getModelsByPlatform('kimi')).toEqual([])
       // 非多协议供应商的未知平台维持原有回退。
       expect(getModelsByPlatform('bedrock')).toEqual(getModelsByPlatform('anthropic'))
     } finally {

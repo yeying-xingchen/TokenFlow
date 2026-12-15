@@ -2,8 +2,49 @@ package service
 
 import (
 	"encoding/json"
+	"errors"
+	"net/http"
 	"strings"
+
+	"github.com/Wei-Shaw/sub2api/internal/domain"
+	"github.com/gin-gonic/gin"
+	"github.com/tidwall/gjson"
 )
+
+// Keep the client-visible name and the actual destination separate. An old
+// group, account mapping or channel alias must not re-enable a retired model.
+func retiredDestination(account *Account, requested, target string) bool {
+	return account != nil && (account.IsCNProvider() || domain.IsRetiredModel(requested) || (target != requested && domain.IsRetiredModel(target)))
+}
+
+func rejectRetiredForward(c *gin.Context, account *Account, body []byte, defaultModel string, anthropic, compact bool) error {
+	model := strings.TrimSpace(gjson.GetBytes(body, "model").String())
+	target := model
+	if account != nil {
+		if compact || account.IsOpenAIPassthroughEnabled() && !anthropic {
+			target = resolveOpenAIAccountUpstreamModelForRequest(account, model, compact)
+		} else {
+			target = resolveOpenAIForwardModel(account, model, defaultModel)
+		}
+	}
+	if !retiredDestination(account, model, target) {
+		return nil
+	}
+	return writeRetiredModelError(c, anthropic)
+}
+
+func writeRetiredModelError(c *gin.Context, anthropic bool) error {
+	const msg = "Model is no longer available"
+	if c != nil && c.Writer != nil && !c.Writer.Written() {
+		MarkOpsClientBusinessLimited(c, OpsClientBusinessLimitedReasonLocalModelConfiguration)
+		if anthropic {
+			writeAnthropicError(c, http.StatusNotFound, "not_found_error", msg)
+		} else {
+			writeChatCompletionsError(c, http.StatusNotFound, "model_not_found", msg)
+		}
+	}
+	return errors.New(msg)
+}
 
 // GPT-5.5 retired from Codex with ChatGPT sign-in on 2026-10-14 at
 // 19:00 UTC. API-key upstreams remain supported. Do not infer upstream
@@ -21,6 +62,9 @@ func isRetiredOpenAISubscriptionModel(account *Account, upstreamModel string) bo
 // retain their existing listing policy. An explicitly mapped replacement is
 // allowed, but a public alias targeting retired GPT-5.5 is not.
 func openAIModelRetiredForAccounts(accounts []Account, modelID string) bool {
+	if domain.IsRetiredModel(modelID) {
+		return true
+	}
 	retired := false
 	for i := range accounts {
 		account := &accounts[i]
@@ -28,7 +72,7 @@ func openAIModelRetiredForAccounts(accounts []Account, modelID string) bool {
 			continue
 		}
 		target := resolveOpenAIAccountUpstreamModelForRequest(account, modelID, false)
-		if isRetiredOpenAISubscriptionModel(account, target) {
+		if domain.IsRetiredModel(target) || isRetiredOpenAISubscriptionModel(account, target) {
 			retired = true
 		} else if account.IsModelSupported(modelID) {
 			return false
@@ -84,7 +128,8 @@ func filterRetiredOpenAIPublicModelsBody(body []byte, accounts []Account, codex 
 // Compact-only administrator mappings are evaluated against their actual
 // target, without treating an old client-visible name as a retired target.
 func supportsOpenAIRequestModel(account *Account, requestedModel string, requireCompact bool) bool {
-	if isRetiredOpenAISubscriptionModel(account, resolveOpenAIAccountUpstreamModelForRequest(account, requestedModel, requireCompact)) {
+	target := resolveOpenAIAccountUpstreamModelForRequest(account, requestedModel, requireCompact)
+	if retiredDestination(account, requestedModel, target) || isRetiredOpenAISubscriptionModel(account, target) {
 		return false
 	}
 	return account.isModelMappingSupported(requestedModel)

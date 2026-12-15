@@ -89,14 +89,14 @@ func (q GeminiListModelsQuery) toURLValues() (url.Values, error) {
 }
 
 // DeclaredModelIDs 在分组内每个可调度 Gemini 账号都有生效的 model_mapping（含 Google One 的默认映射）时，
-// 返回这些映射键的并集（去重排序，通配符键原样保留）。有账号未配置映射时该账号接受任意模型，返回空，
+// 返回这些映射键的并集（去重排序，通配符键原样保留）。未配置映射时返回 nil，已全部下线则返回非 nil 空列表，
 // 模型接口由选中账号的上游应答。
 func (s *GeminiMessagesCompatService) DeclaredModelIDs(ctx context.Context, groupID *int64) ([]string, error) {
 	accounts, err := s.listSchedulableAccountsOnce(ctx, groupID, PlatformGemini, true)
 	if err != nil {
 		return nil, fmt.Errorf("query accounts failed: %w", err)
 	}
-	seen := make(map[string]struct{})
+	var seen map[string]struct{}
 	for i := range accounts {
 		if accounts[i].Platform != PlatformGemini {
 			continue
@@ -105,9 +105,17 @@ func (s *GeminiMessagesCompatService) DeclaredModelIDs(ctx context.Context, grou
 		if len(mapping) == 0 {
 			return nil, nil
 		}
-		for model := range mapping {
-			seen[model] = struct{}{}
+		if seen == nil {
+			seen = make(map[string]struct{})
 		}
+		for model, target := range mapping {
+			if publicModelAllowed(PlatformGemini, model, target) {
+				seen[model] = struct{}{}
+			}
+		}
+	}
+	if seen == nil {
+		return nil, nil
 	}
 	models := make([]string, 0, len(seen))
 	for model := range seen {
@@ -154,6 +162,9 @@ func (s *GeminiMessagesCompatService) SelectAccountForModelsEndpoints(ctx contex
 	var selected *Account
 	for i := range accounts {
 		acc := &accounts[i]
+		if acc.IsCNProvider() {
+			continue
+		}
 		if selected == nil {
 			selected = acc
 			continue

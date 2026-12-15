@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 
 import {
   addCustomModelAllowlistItem,
-  createModelAllowlistState,
   type ModelAllowlistAddError,
 } from "../groupModelAllowlist";
 
@@ -18,6 +17,13 @@ import {
 } from "../groupModelAllowlist";
 
 describe("groupModelAllowlist", () => {
+  it("keeps historical selections but never suggests or adds retired models", () => {
+    const s = hydrateModelAllowlistState({ enabled: true, models: ["glm-5.3", "gpt-5.4"] }, ["opencode/kimi-k3", "gpt-5.4", "grok-4.7"]);
+    expect(s.items.map(item => item.id)).toEqual(["glm-5.3", "gpt-5.4", "grok-4.7"]);
+    expect(addCustomModelAllowlistItem(s, "vendor/qwen*")).toBe("retired");
+    expect(buildModelAllowlistConfig(s).models).toEqual(["glm-5.3", "gpt-5.4"]);
+  });
+
   it("selects all default candidates for a new disabled config", () => {
     const state = createModelAllowlistState();
 

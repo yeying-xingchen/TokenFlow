@@ -21,9 +21,7 @@ import (
 //
 // 不直接对接上游，而是把账号侧现成的用量服务归一成 domain.MonitorQuotaSnapshot：
 //   - 海外 5 家（anthropic/openai/gemini/antigravity/grok）→ AccountUsageService.GetUsageForAccount
-//   - 国产 coding plan（kimi/zhipu/deepseek）→ CNProviderQuotaService.QueryUsageForAccount
-//   - 国产 payg（kimi/deepseek）→ CNProviderBalanceService.QueryBalanceForAccount
-//     （zhipu payg 无公开余额端点，探测会返回该错误，原样透出）
+//   - OpenCode Go → CNProviderQuotaService.QueryUsageForAccount
 //   - ollama_cloud → 账号 extra 里的官方用量快照（OllamaCloudUsageService 随请求
 //     活动被动维护，此处只读取、不实时探测；数据可能陈旧，FetchedAt 如实透出）
 // 数据源统一接受已加载的 *Account：fetchUncached 路由前 GetByID 一次并传下去，
@@ -32,7 +30,7 @@ import (
 // Fetch 永不返回 error：所有失败都降级为 Success=false 的快照照常入库，
 // 由 deriveQuotaCheckResult 推导为 failed/error 状态。
 //
-// 多个监控可能关联同一账号，而 interval 最小 15s 且国产配额服务自身无缓存，
+// 多个监控可能关联同一账号，而 interval 最小 15s 且配额服务自身无缓存，
 // 所以快照统一带 TTL 缓存（成功 monitorQuotaFetchCacheTTL、失败
 // monitorQuotaErrorCacheTTL 负缓存），防止打爆上游配额端点；同账号的并发
 // 抓取由 singleflight 合并为一次上游查询。
@@ -43,14 +41,9 @@ type monitorUsageSource interface {
 	GetUsageForAccount(ctx context.Context, account *Account, force ...bool) (*UsageInfo, error)
 }
 
-// monitorCNQuotaSource 国产 coding plan 滚动窗口额度探测（CNProviderQuotaService 天然满足）。
+// monitorCNQuotaSource OpenCode Go 滚动窗口额度探测（CNProviderQuotaService 天然满足）。
 type monitorCNQuotaSource interface {
 	QueryUsageForAccount(ctx context.Context, account *Account) (*CNProviderQuotaProbeResult, error)
-}
-
-// monitorCNBalanceSource 国产 payg 余额探测（CNProviderBalanceService 天然满足）。
-type monitorCNBalanceSource interface {
-	QueryBalanceForAccount(ctx context.Context, account *Account) (*CNProviderBalanceResult, error)
 }
 
 // monitorAccountSource 账号加载（AccountRepository 天然满足）。
@@ -61,11 +54,10 @@ type monitorAccountSource interface {
 // ChannelMonitorQuotaFetcher 配额抓取器（成功/失败快照均带 TTL 缓存，
 // 同账号并发抓取由 singleflight 合并）。
 type ChannelMonitorQuotaFetcher struct {
-	usage     monitorUsageSource
-	cnQuota   monitorCNQuotaSource
-	cnBalance monitorCNBalanceSource
-	accounts  monitorAccountSource
-	// balanceThreshold cn_balance 余额告警阈值（与账号停调共用配置，见 monitorBalanceThreshold）。
+	usage    monitorUsageSource
+	cnQuota  monitorCNQuotaSource
+	accounts monitorAccountSource
+	// balanceThreshold 余额告警阈值（与账号停调共用配置，见 monitorBalanceThreshold）。
 	balanceThreshold float64
 
 	mu     sync.Mutex
@@ -83,7 +75,6 @@ type monitorQuotaCacheEntry struct {
 func NewChannelMonitorQuotaFetcher(
 	usage *AccountUsageService,
 	cnQuota *CNProviderQuotaService,
-	cnBalance *CNProviderBalanceService,
 	accounts AccountRepository,
 	cfg *config.Config,
 ) *ChannelMonitorQuotaFetcher {
@@ -96,9 +87,6 @@ func NewChannelMonitorQuotaFetcher(
 	}
 	if cnQuota != nil {
 		f.cnQuota = cnQuota
-	}
-	if cnBalance != nil {
-		f.cnBalance = cnBalance
 	}
 	if accounts != nil {
 		f.accounts = accounts
@@ -215,15 +203,13 @@ func (f *ChannelMonitorQuotaFetcher) fetchUncached(ctx context.Context, accountI
 		return quotaErrorSnapshot("usage", "linked account not found", now)
 	}
 
+	if retiredAdminPlatform(account.Platform) {
+		return quotaErrorSnapshot("usage", "linked account platform has been retired", now)
+	}
 	// 账号只在路由前加载这一次；已加载的 account 直接传给数据源
-	// （GetUsageForAccount / QueryUsageForAccount / QueryBalanceForAccount），
+	// （GetUsageForAccount / QueryUsageForAccount），
 	// 下游服务不再各自 GetByID（每次含 proxies/groups 联查）。
 	switch account.Platform {
-	case domain.PlatformKimi, domain.PlatformZhipu, domain.PlatformDeepseek, domain.PlatformMiniMax:
-		if account.IsCodingPlan() {
-			return f.fetchCNQuota(ctx, account, now)
-		}
-		return f.fetchCNBalance(ctx, account, now)
 	case domain.PlatformOpenCodeGo:
 		return f.fetchCNQuota(ctx, account, now)
 	case domain.PlatformOllamaCloud:
@@ -367,7 +353,7 @@ func sortedQuotaModelNames(quotas map[string]*AntigravityModelQuota) []string {
 	return names
 }
 
-// fetchCNQuota 国产 coding plan：CNProviderQuotaService.QueryUsageForAccount → 快照。
+// fetchCNQuota OpenCode Go：CNProviderQuotaService.QueryUsageForAccount → 快照。
 func (f *ChannelMonitorQuotaFetcher) fetchCNQuota(ctx context.Context, account *Account, now time.Time) *domain.MonitorQuotaSnapshot {
 	if f.cnQuota == nil {
 		return quotaErrorSnapshot("cn_quota", "cn quota service is not configured", now)
@@ -390,9 +376,9 @@ func (f *ChannelMonitorQuotaFetcher) fetchCNQuota(ctx context.Context, account *
 		Error:     result.Error,
 		FetchedAt: now,
 	}
-	// 只有 401/403 判凭据失效（与 fetchCNBalance 口径一致）：CN quota 服务的
+	// 只有 401/403 判凭据失效：CN quota 服务的
 	// CredentialValid 仅在成功路径置 true，若按 `!Success && !CredentialValid`
-	// 推导，500/429/智谱业务错误全会被误判为 failed。
+	// 推导，500/429/业务错误全会被误判为 failed。
 	if !result.Success && (result.StatusCode == 401 || result.StatusCode == 403) {
 		snapshot.CredentialInvalid = true
 	}
@@ -408,54 +394,6 @@ func (f *ChannelMonitorQuotaFetcher) fetchCNQuota(ctx context.Context, account *
 	}
 	if !snapshot.Success {
 		snapshot.Error = firstNonEmpty(snapshot.Error, "cn quota probe failed")
-	}
-	return snapshot
-}
-
-// fetchCNBalance 国产 payg：CNProviderBalanceService.QueryBalanceForAccount → 快照。
-func (f *ChannelMonitorQuotaFetcher) fetchCNBalance(ctx context.Context, account *Account, now time.Time) *domain.MonitorQuotaSnapshot {
-	if f.cnBalance == nil {
-		return quotaErrorSnapshot("cn_balance", "cn balance service is not configured", now)
-	}
-	result, err := f.cnBalance.QueryBalanceForAccount(ctx, account)
-	if err != nil {
-		msg := truncateMessage(sanitizeErrorMessage(err.Error()))
-		return &domain.MonitorQuotaSnapshot{
-			Source:            "cn_balance",
-			Success:           false,
-			CredentialInvalid: isCredentialErrorMessage(msg),
-			Error:             msg,
-			FetchedAt:         now,
-		}
-	}
-	snapshot := &domain.MonitorQuotaSnapshot{
-		Source:    "cn_balance",
-		Success:   result.Success,
-		Currency:  result.Currency,
-		Error:     result.Error,
-		FetchedAt: now,
-	}
-	if result.Success {
-		balance := result.Balance
-		snapshot.Balance = &balance
-		// 与账号停调（checkOne）同口径：上游标记不可用或全部币种低于阈值
-		// 才告警，任一币种达标即健康（余额 5 元/阈值 10 元的账号调度器已
-		// 停调，监控不能仍绿灯）。
-		snapshot.BalanceLow = !result.Available || allCNBalancesBelowThreshold(result, f.balanceThreshold)
-	} else if result.StatusCode == 401 || result.StatusCode == 403 {
-		snapshot.CredentialInvalid = true
-	}
-	if len(result.Balances) > 0 {
-		snapshot.Balances = make([]domain.MonitorBalance, 0, len(result.Balances))
-		for _, b := range result.Balances {
-			snapshot.Balances = append(snapshot.Balances, domain.MonitorBalance{
-				Currency: b.Currency,
-				Balance:  b.Balance,
-			})
-		}
-	}
-	if !snapshot.Success {
-		snapshot.Error = firstNonEmpty(snapshot.Error, "cn balance probe failed")
 	}
 	return snapshot
 }

@@ -21,9 +21,9 @@ import (
 
 const (
 	// DefaultClineTestModel 是连接测试的默认模型（按量积分，价格低、长期在售）。
-	DefaultClineTestModel = "deepseek/deepseek-v4-flash"
+	DefaultClineTestModel = "openai/gpt-4.1-mini"
 	// DefaultClinePassTestModel 是订阅了 ClinePass 的账号连接测试的默认模型。
-	DefaultClinePassTestModel = "cline-pass/glm-5.3-flash"
+	DefaultClinePassTestModel = "cline-pass/gpt-5.4-mini"
 
 	clineAPIHost = "api.cline.bot"
 

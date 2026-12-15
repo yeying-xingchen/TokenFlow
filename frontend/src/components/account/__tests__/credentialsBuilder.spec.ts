@@ -125,7 +125,7 @@ describe('openCodeGo protocol rules', () => {
     expect(defaultCNBaseUrl('opencode_go', 'go', 'adaptive')).toBe('https://opencode.ai/zen/go/v1')
     expect(defaultCNBaseUrl('opencode_go', 'go', 'anthropic')).toBe('https://opencode.ai/zen/go')
     expect(defaultOpenCodeProtocolRules('zen').some(rule => rule.pattern === 'claude-*')).toBe(true)
-    expect(defaultOpenCodeProtocolRules('go').some(rule => rule.pattern === 'minimax-*')).toBe(true)
+    expect(defaultOpenCodeProtocolRules('go').some(rule => rule.pattern === 'minimax-*')).toBe(false)
     const openCodeAccount = (account_mode?: string) => ({ platform: 'opencode_go', type: 'apikey', credentials: { account_mode } })
     expect(cnQuotaCellVisible(openCodeAccount('zen'))).toBe(false)
     expect(cnQuotaCellVisible(openCodeAccount('go'))).toBe(true)
@@ -192,9 +192,9 @@ describe('isHeaderOverrideCapable', () => {
     expect(isHeaderOverrideCapable('openai', 'oauth')).toBe(false)
   })
 
-  it('kimi/zhipu/deepseek only support apikey accounts', () => {
-    for (const platform of ['kimi', 'zhipu', 'deepseek', 'minimax', 'opencode_go']) {
-      expect(isHeaderOverrideCapable(platform, 'apikey')).toBe(true)
+  it('does not offer header overrides for retired accounts', () => {
+    for (const platform of ['kimi', 'zhipu', 'deepseek', 'minimax']) {
+      expect(isHeaderOverrideCapable(platform, 'apikey')).toBe(false)
       expect(isHeaderOverrideCapable(platform, 'oauth')).toBe(false)
     }
   })

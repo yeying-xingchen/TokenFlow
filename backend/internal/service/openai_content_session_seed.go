@@ -226,7 +226,8 @@ func writeOpenAIContentSessionSeedFromFields(w io.Writer, fields openAISessionRo
 			default:
 				systemPrefixOpen = false
 			}
-			return true
+			// No later message can change the closed prefix or first user.
+			return !firstUserCaptured
 		})
 	} else if inp := fields.input; inp.Exists() {
 		if inp.Type == gjson.String {
@@ -271,7 +272,9 @@ func writeOpenAIContentSessionSeedFromFields(w io.Writer, fields openAISessionRo
 					}
 					firstUserCaptured = true
 				}
-				return true
+				// A typed input_text can also carry a prefix role. Finish that
+				// prefix before stopping, even if we already have the text.
+				return systemPrefixOpen || !firstUserCaptured
 			})
 		}
 	}
@@ -428,7 +431,8 @@ func deriveOpenAIContentSessionSeedFallbackFromFields(fields openAISessionRootFi
 			default:
 				systemPrefixOpen = false
 			}
-			return true
+			// No later message can change the closed prefix or first user.
+			return !firstUserCaptured
 		})
 	} else if inp := fields.input; inp.Exists() {
 		if inp.Type == gjson.String {
@@ -467,7 +471,9 @@ func deriveOpenAIContentSessionSeedFallbackFromFields(fields openAISessionRootFi
 					}
 					firstUserCaptured = true
 				}
-				return true
+				// A typed input_text can also carry a prefix role. Finish that
+				// prefix before stopping, even if we already have the text.
+				return systemPrefixOpen || !firstUserCaptured
 			})
 		}
 	}

@@ -376,11 +376,6 @@ func RegisterGatewayRoutes(
 	rootRoute := func(method, path string, limit gin.HandlerFunc, handler gin.HandlerFunc) {
 		r.Handle(method, path, limit, clientRequestID, opsErrorLogger, endpointNorm, gin.HandlerFunc(apiKeyAuth), groupModelAllowlist, rejectConflictingFields, compositeTarget, requireGroupAnthropic, handler)
 	}
-	for _, prefix := range []string{"/api/v3", "/v3", "/v1", ""} {
-		rootRoute(http.MethodPost, prefix+"/contents/generations/tasks", bodyLimit, h.OpenAIGateway.SeedanceTasks)
-		rootRoute(http.MethodGet, prefix+"/contents/generations/tasks/:task_id", bodyLimit, h.OpenAIGateway.SeedanceTasks)
-		rootRoute(http.MethodDelete, prefix+"/contents/generations/tasks/:task_id", bodyLimit, h.OpenAIGateway.SeedanceTasks)
-	}
 	rootRoute(http.MethodPost, "/responses", bodyLimit, responsesHandler)
 	rootRoute(http.MethodPost, "/responses/*subpath", bodyLimit, guardResponsesSubpath(responsesHandler))
 	rootRoute(http.MethodPost, "/alpha/search", textBodyLimit, h.OpenAIGateway.AlphaSearch)
@@ -694,6 +689,10 @@ func compositeTargetPlatformMiddleware(resolver *service.CompositeRouteResolver)
 			// 含 OAuth 账号的跨平台歧义是分组配置错误：拒绝而不是放行。否则未解析的
 			// 请求落到默认 Anthropic handler，handler 再按模型名前缀另猜平台，
 			// OAuth 凭据被送进不匹配的协议管线（如 ChatGPT token 发往 Anthropic）。
+			if decision.Reason == service.CompositeRouteReasonRetired {
+				writeCompositeRouteAdmissionError(c, http.StatusNotFound, decision.Reason)
+				return
+			}
 			if decision.OAuthAmbiguous() {
 				service.MarkOpsClientBusinessLimited(c, service.OpsClientBusinessLimitedReasonLocalModelConfiguration)
 				c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": gin.H{"type": "invalid_request_error", "message": decision.AmbiguousMessage()}})
@@ -701,7 +700,7 @@ func compositeTargetPlatformMiddleware(resolver *service.CompositeRouteResolver)
 			}
 			if !decision.Matched {
 				if !compositeRouteResolutionRequired(c.Request.URL.Path) {
-					// 非文本端点（Seedance 任务、媒体等）由 handler 按自身平台语义处理。
+					// 媒体等非文本端点由 handler 按自身平台语义处理。
 					requestmodel.ResetRequestBody(c.Request, body)
 					c.Next()
 					return
@@ -763,6 +762,11 @@ func compositeGeminiTargetPlatformMiddleware(resolver *service.CompositeRouteRes
 				decision, err := resolver.Resolve(c.Request.Context(), apiKey.Group.ID, model, service.CompositeRouteEndpointGemini)
 				if err != nil {
 					c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"type": "server_error", "message": "Failed to resolve composite model route"}})
+					c.Abort()
+					return
+				}
+				if decision.Reason == service.CompositeRouteReasonRetired {
+					middleware.GoogleErrorWriter(c, http.StatusNotFound, decision.Reason)
 					c.Abort()
 					return
 				}

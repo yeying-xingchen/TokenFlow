@@ -584,6 +584,15 @@ func (c *Channel) SupportedModels() []SupportedModel {
 	}
 
 	idx := buildPricingIndex(c.ModelPricing)
+	// Both passes must respect the effective mapping. Pricing-only rows can
+	// otherwise reintroduce aliases hidden by an exact or wildcard mapping.
+	mappings := make(map[string]map[string]string, len(c.ModelMapping))
+	for platform, mapping := range c.ModelMapping {
+		mappings[platform] = make(map[string]string, len(mapping))
+		for name, target := range mapping {
+			mappings[platform][strings.ToLower(name)] = target
+		}
+	}
 
 	type dedupKey struct {
 		platform string
@@ -610,6 +619,10 @@ func (c *Channel) SupportedModels() []SupportedModel {
 			return
 		}
 		seen[key] = struct{}{}
+		target, _ := resolveRequestedModelInMapping(mappings[platform], key.name)
+		if !publicModelAllowed(platform, displayName, target) {
+			return
+		}
 		result = append(result, SupportedModel{
 			Name:     displayName,
 			Platform: platform,

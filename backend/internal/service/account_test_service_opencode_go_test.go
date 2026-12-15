@@ -31,12 +31,12 @@ func openCodeGoTestAccount(id int64) *Account {
 	}
 }
 
-func TestAccountTestService_OpenCodeGoDeepSeekFlashUsesChatCompletions(t *testing.T) {
+func TestAccountTestService_OpenCodeGoUnmatchedUsesChatCompletions(t *testing.T) {
 	account := openCodeGoTestAccount(401)
 	svc, upstream := adaptiveCNAccountTestService(account, adaptiveCNChatTestResponse())
 	c, recorder := newTestContext()
 
-	err := svc.TestAccountConnection(c, account.ID, "deepseek-v4-flash", "hi", AccountTestModeDefault)
+	err := svc.TestAccountConnection(c, account.ID, "mistral-small", "hi", AccountTestModeDefault)
 
 	require.NoError(t, err)
 	require.Len(t, upstream.requests, 1)
@@ -62,17 +62,19 @@ func TestAccountTestService_OpenCodeGoGrokUsesResponses(t *testing.T) {
 	require.Contains(t, recorder.Body.String(), `"type":"test_complete"`)
 }
 
-func TestAccountTestService_OpenCodeGoMiniMaxUsesAnthropicMessages(t *testing.T) {
+func TestAccountTestService_OpenCodeZenClaudeUsesAnthropicMessages(t *testing.T) {
 	account := openCodeGoTestAccount(403)
+	account.Credentials["account_mode"] = AccountModeZen
+	account.Credentials["api_base_urls"].(map[string]any)[APIProtocolAnthropic] = DefaultOpenCodeZenAnthropicBaseURL
 	svc, upstream := adaptiveCNAccountTestService(account, adaptiveCNAnthropicTestResponse())
 	c, recorder := newTestContext()
 
-	err := svc.TestAccountConnection(c, account.ID, "minimax-m3", "hi", AccountTestModeDefault)
+	err := svc.TestAccountConnection(c, account.ID, "claude-sonnet-4-6", "hi", AccountTestModeDefault)
 
 	require.NoError(t, err)
 	require.Len(t, upstream.requests, 1)
 	req := upstream.requests[0]
-	require.Equal(t, "https://opencode.ai/zen/go/v1/messages", req.URL.String())
+	require.Equal(t, "https://opencode.ai/zen/v1/messages", req.URL.String())
 	require.Empty(t, req.URL.RawQuery)
 	require.Equal(t, "sk-opencode-go-test", req.Header.Get("x-api-key"))
 	require.NotEmpty(t, req.Header.Get("X-OpenCode-Session"))
@@ -110,15 +112,15 @@ func TestAccountTestService_OpenCodeGoAppliesModelMappingOnResponses(t *testing.
 	require.NotContains(t, string(upstream.lastBody), "opencode/muse-spark-1.3-contributior-free")
 }
 
-func TestAccountTestService_OpenCodeGoEmptyModelDefaultsToChatCatalogID(t *testing.T) {
+func TestAccountTestService_OpenCodeGoEmptyModelDefaultsToResponsesCatalogID(t *testing.T) {
 	account := openCodeGoTestAccount(405)
-	svc, upstream := adaptiveCNAccountTestService(account, adaptiveCNChatTestResponse())
+	svc, upstream := adaptiveCNAccountTestService(account, adaptiveCNResponsesTestResponse())
 	c, recorder := newTestContext()
 
 	err := svc.TestAccountConnection(c, account.ID, "", "hi", AccountTestModeDefault)
 
 	require.NoError(t, err)
 	require.Len(t, upstream.requests, 1)
-	require.Equal(t, "https://opencode.ai/zen/go/v1/chat/completions", upstream.requests[0].URL.String())
+	require.Equal(t, "https://opencode.ai/zen/go/v1/responses", upstream.requests[0].URL.String())
 	require.True(t, strings.Contains(recorder.Body.String(), DefaultOpenCodeGoTestModel))
 }

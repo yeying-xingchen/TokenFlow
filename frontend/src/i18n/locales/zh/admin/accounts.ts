@@ -404,8 +404,8 @@ export default {
         },
         protocolRules: {
           title: '模型协议分流',
-          hint: '自适应模式下按模型匹配上游协议。支持精确 ID 或末尾 * 通配（如 grok-*、qwen*）；自上而下第一条命中生效。入站协议是模型也支持的协议时同协议直通、不做转换，否则走所选协议。',
-          patternPlaceholder: 'grok-* 或 deepseek-v4-flash',
+          hint: '自适应模式下按模型匹配上游协议。支持精确 ID 或末尾 * 通配（如 grok-*、gpt-*）；自上而下第一条命中生效。入站协议是模型也支持的协议时同协议直通、不做转换，否则走所选协议。',
+          patternPlaceholder: 'grok-* 或 gpt-5.6-luna',
           add: '添加规则',
           remove: '删除规则',
           restoreDefaults: '恢复默认',

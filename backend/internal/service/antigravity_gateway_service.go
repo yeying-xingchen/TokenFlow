@@ -310,6 +310,9 @@ func mapAntigravityModel(account *Account, requestedModel string) string {
 
 	// 通过映射表查询（支持精确匹配 + 通配符）
 	mapped := account.GetMappedModel(requestedModel)
+	if retiredDestination(account, requestedModel, mapped) {
+		return ""
+	}
 
 	// 判断是否映射成功（mapped != requestedModel 说明找到了映射规则）
 	if mapped != requestedModel {

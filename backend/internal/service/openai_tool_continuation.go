@@ -168,12 +168,29 @@ func AnalyzeToolContinuationSignals(reqBody map[string]any) ToolContinuationSign
 
 // ValidateFunctionCallOutputContextBytes 基于 raw JSON 校验工具输出续链，避免 handler 预校验阶段全量解码大 input。
 func ValidateFunctionCallOutputContextBytes(body []byte) FunctionCallOutputValidation {
+	return inspectResponsesToolInput(parseRawJSONView(body).Get("input"), nil)
+}
+
+// ResponsesToolInput records only flags, never references to the request body.
+// HTTP validation historically runs only for an exact function_call_output;
+// once triggered, it also checks the other Codex tool output types.
+type ResponsesToolInput struct {
+	HasFunctionOutput bool
+	AgentContext      bool
+	Automation        bool
+	Delegation        bool
+	Validation        FunctionCallOutputValidation
+}
+
+// InspectResponsesToolInput shares the ingress scan's read-only input view.
+func InspectResponsesToolInput(input gjson.Result) ResponsesToolInput {
+	var probe ResponsesToolInput
+	probe.Validation = inspectResponsesToolInput(input, &probe)
+	return probe
+}
+
+func inspectResponsesToolInput(input gjson.Result, probe *ResponsesToolInput) FunctionCallOutputValidation {
 	result := FunctionCallOutputValidation{}
-	if len(body) == 0 {
-		return result
-	}
-	// handler 热路径只读扫描 input，避免 GetBytes 为大 Responses body 复制整段 JSON。
-	input := parseRawJSONView(body).Get("input")
 	if !input.IsArray() {
 		return result
 	}
@@ -185,10 +202,35 @@ func ValidateFunctionCallOutputContextBytes(body []byte) FunctionCallOutputValid
 			return true
 		}
 		itemType := item.Get("type").String()
+		var callID string
+		if probe != nil && itemType == "function_call_output" {
+			probe.HasFunctionOutput = true
+			callID = strings.TrimSpace(item.Get("call_id").String())
+			// A paired historical output cannot itself be rewritten. Keep
+			// scanning for standalone context appended after that history.
+			if callID == "" {
+				switch item.Get("namespace").String() {
+				case "agent":
+					probe.AgentContext = true
+				case "codex_app", "codex_tui":
+					switch item.Get("name").String() {
+					case "automation_update":
+						probe.Automation = true
+					case "create_thread", "send_message_to_thread":
+						probe.Delegation = true
+					}
+				}
+			}
+		}
+		if result.HasToolCallContext && result.HasFunctionCallOutput {
+			return true
+		}
 		switch {
 		case isCodexToolCallOutputItemType(itemType):
 			result.HasFunctionCallOutput = true
-			callID := strings.TrimSpace(item.Get("call_id").String())
+			if probe == nil || itemType != "function_call_output" {
+				callID = strings.TrimSpace(item.Get("call_id").String())
+			}
 			if callID == "" {
 				result.HasFunctionCallOutputMissingCallID = true
 				return true
@@ -211,7 +253,7 @@ func ValidateFunctionCallOutputContextBytes(body []byte) FunctionCallOutputValid
 			}
 			referenceIDs[idValue] = struct{}{}
 		}
-		return !result.HasFunctionCallOutput || !result.HasToolCallContext
+		return probe != nil || !result.HasFunctionCallOutput || !result.HasToolCallContext
 	})
 	if !result.HasFunctionCallOutput || result.HasToolCallContext || len(callIDs) == 0 || len(referenceIDs) == 0 {
 		return result

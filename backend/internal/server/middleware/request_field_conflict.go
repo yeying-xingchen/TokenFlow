@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/Wei-Shaw/sub2api/internal/domain"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/httputil"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/requestmodel"
 
@@ -57,8 +58,12 @@ func RejectConflictingRequestFields() gin.HandlerFunc {
 		}
 		requestmodel.ResetRequestBody(c.Request, body)
 
-		field, conflict := requestmodel.ConflictingField(c.GetHeader("Content-Type"), body)
+		field, conflict, model := requestmodel.InspectGatewayFields(c.FullPath(), c.GetHeader("Content-Type"), body)
 		if !conflict {
+			if domain.IsRetiredModel(model) {
+				rejectRetiredModel(c)
+				return
+			}
 			c.Next()
 			return
 		}

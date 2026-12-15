@@ -724,6 +724,20 @@ func (_c *GroupCreate) SetNillableAllowLive(v *bool) *GroupCreate {
 	return _c
 }
 
+// SetCodexTicketEnabled sets the "codex_ticket_enabled" field.
+func (_c *GroupCreate) SetCodexTicketEnabled(v bool) *GroupCreate {
+	_c.mutation.SetCodexTicketEnabled(v)
+	return _c
+}
+
+// SetNillableCodexTicketEnabled sets the "codex_ticket_enabled" field if the given value is not nil.
+func (_c *GroupCreate) SetNillableCodexTicketEnabled(v *bool) *GroupCreate {
+	if v != nil {
+		_c.SetCodexTicketEnabled(*v)
+	}
+	return _c
+}
+
 // SetForceOpenaiFast sets the "force_openai_fast" field.
 func (_c *GroupCreate) SetForceOpenaiFast(v bool) *GroupCreate {
 	_c.mutation.SetForceOpenaiFast(v)
@@ -1193,6 +1207,10 @@ func (_c *GroupCreate) defaults() error {
 		v := group.DefaultAllowLive
 		_c.mutation.SetAllowLive(v)
 	}
+	if _, ok := _c.mutation.CodexTicketEnabled(); !ok {
+		v := group.DefaultCodexTicketEnabled
+		_c.mutation.SetCodexTicketEnabled(v)
+	}
 	if _, ok := _c.mutation.ForceOpenaiFast(); !ok {
 		v := group.DefaultForceOpenaiFast
 		_c.mutation.SetForceOpenaiFast(v)
@@ -1409,6 +1427,9 @@ func (_c *GroupCreate) check() error {
 	}
 	if _, ok := _c.mutation.AllowLive(); !ok {
 		return &ValidationError{Name: "allow_live", err: errors.New(`ent: missing required field "Group.allow_live"`)}
+	}
+	if _, ok := _c.mutation.CodexTicketEnabled(); !ok {
+		return &ValidationError{Name: "codex_ticket_enabled", err: errors.New(`ent: missing required field "Group.codex_ticket_enabled"`)}
 	}
 	if _, ok := _c.mutation.ForceOpenaiFast(); !ok {
 		return &ValidationError{Name: "force_openai_fast", err: errors.New(`ent: missing required field "Group.force_openai_fast"`)}
@@ -1711,6 +1732,10 @@ func (_c *GroupCreate) createSpec() (*Group, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.AllowLive(); ok {
 		_spec.SetField(group.FieldAllowLive, field.TypeBool, value)
 		_node.AllowLive = value
+	}
+	if value, ok := _c.mutation.CodexTicketEnabled(); ok {
+		_spec.SetField(group.FieldCodexTicketEnabled, field.TypeBool, value)
+		_node.CodexTicketEnabled = value
 	}
 	if value, ok := _c.mutation.ForceOpenaiFast(); ok {
 		_spec.SetField(group.FieldForceOpenaiFast, field.TypeBool, value)
@@ -2811,6 +2836,18 @@ func (u *GroupUpsert) SetAllowLive(v bool) *GroupUpsert {
 // UpdateAllowLive sets the "allow_live" field to the value that was provided on create.
 func (u *GroupUpsert) UpdateAllowLive() *GroupUpsert {
 	u.SetExcluded(group.FieldAllowLive)
+	return u
+}
+
+// SetCodexTicketEnabled sets the "codex_ticket_enabled" field.
+func (u *GroupUpsert) SetCodexTicketEnabled(v bool) *GroupUpsert {
+	u.Set(group.FieldCodexTicketEnabled, v)
+	return u
+}
+
+// UpdateCodexTicketEnabled sets the "codex_ticket_enabled" field to the value that was provided on create.
+func (u *GroupUpsert) UpdateCodexTicketEnabled() *GroupUpsert {
+	u.SetExcluded(group.FieldCodexTicketEnabled)
 	return u
 }
 
@@ -4098,6 +4135,20 @@ func (u *GroupUpsertOne) SetAllowLive(v bool) *GroupUpsertOne {
 func (u *GroupUpsertOne) UpdateAllowLive() *GroupUpsertOne {
 	return u.Update(func(s *GroupUpsert) {
 		s.UpdateAllowLive()
+	})
+}
+
+// SetCodexTicketEnabled sets the "codex_ticket_enabled" field.
+func (u *GroupUpsertOne) SetCodexTicketEnabled(v bool) *GroupUpsertOne {
+	return u.Update(func(s *GroupUpsert) {
+		s.SetCodexTicketEnabled(v)
+	})
+}
+
+// UpdateCodexTicketEnabled sets the "codex_ticket_enabled" field to the value that was provided on create.
+func (u *GroupUpsertOne) UpdateCodexTicketEnabled() *GroupUpsertOne {
+	return u.Update(func(s *GroupUpsert) {
+		s.UpdateCodexTicketEnabled()
 	})
 }
 
@@ -5586,6 +5637,20 @@ func (u *GroupUpsertBulk) SetAllowLive(v bool) *GroupUpsertBulk {
 func (u *GroupUpsertBulk) UpdateAllowLive() *GroupUpsertBulk {
 	return u.Update(func(s *GroupUpsert) {
 		s.UpdateAllowLive()
+	})
+}
+
+// SetCodexTicketEnabled sets the "codex_ticket_enabled" field.
+func (u *GroupUpsertBulk) SetCodexTicketEnabled(v bool) *GroupUpsertBulk {
+	return u.Update(func(s *GroupUpsert) {
+		s.SetCodexTicketEnabled(v)
+	})
+}
+
+// UpdateCodexTicketEnabled sets the "codex_ticket_enabled" field to the value that was provided on create.
+func (u *GroupUpsertBulk) UpdateCodexTicketEnabled() *GroupUpsertBulk {
+	return u.Update(func(s *GroupUpsert) {
+		s.UpdateCodexTicketEnabled()
 	})
 }
 

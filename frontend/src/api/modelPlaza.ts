@@ -4,6 +4,7 @@
  * 带 token 请求时后端会额外返回专属分组与用户专属倍率。
  */
 
+import { isAvailableModel, isRetiredPlatform } from '@/constants/retiredModels'
 import { apiClient } from './client'
 import type { UserPricingInterval, UserSupportedModelPricing } from './channels'
 
@@ -93,7 +94,13 @@ export async function getModelPlaza(options?: { signal?: AbortSignal }): Promise
   const { data } = await apiClient.get<ModelPlazaResponse>('/model-plaza', {
     signal: options?.signal
   })
-  return data
+  return {
+    ...data,
+    groups: (data.groups ?? []).filter(group => !isRetiredPlatform(group.platform)).map(group => ({
+      ...group,
+      models: (group.models ?? []).filter(model => !isRetiredPlatform(model.platform) && isAvailableModel(model.name))
+    }))
+  }
 }
 
 export const modelPlazaAPI = { getModelPlaza }

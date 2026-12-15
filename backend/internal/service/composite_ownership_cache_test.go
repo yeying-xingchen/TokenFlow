@@ -24,21 +24,21 @@ func (r *countingOwnershipRepo) ListModelAvailabilityCandidates(ctx context.Cont
 func TestResolveCompositeModelOwnershipCachesConfigResult(t *testing.T) {
 	const group = int64(9)
 	repo := &countingOwnershipRepo{compositeOwnershipScopedRepo: compositeOwnershipScopedRepo{records: []compositeOwnershipScopedRecord{
-		{groupID: group, platform: PlatformKimi, schedulable: true, account: mappingAccount(1, PlatformKimi, "shared", "kimi-k3")},
-		{groupID: group, platform: PlatformDeepseek, schedulable: true, account: mappingAccount(2, PlatformDeepseek, "shared", "deepseek-v4-pro")},
+		{groupID: group, platform: PlatformOllamaCloud, schedulable: true, account: mappingAccount(1, PlatformOllamaCloud, "shared", "gpt-oss:120b")},
+		{groupID: group, platform: PlatformCline, schedulable: true, account: mappingAccount(2, PlatformCline, "shared", "gpt-5.4")},
 	}}}
 	svc := &GatewayService{accountRepo: repo, modelsListCache: gocache.New(time.Minute, time.Minute), modelsListCacheTTL: time.Minute}
 
 	first, err := svc.resolveCompositeModelOwnership(context.Background(), group, "shared")
 	require.NoError(t, err)
 	require.True(t, first.Matched)
-	require.Equal(t, []string{PlatformDeepseek, PlatformKimi}, first.CandidatePlatforms)
+	require.Equal(t, []string{PlatformCline, PlatformOllamaCloud}, first.CandidatePlatforms)
 	first.CandidatePlatforms[0] = "mutated"
 
 	second, err := svc.resolveCompositeModelOwnership(context.Background(), group, "shared")
 	require.NoError(t, err)
 	require.Equal(t, 1, repo.calls, "TTL 内同一分组+模型不得重复查库")
-	require.Equal(t, []string{PlatformDeepseek, PlatformKimi}, second.CandidatePlatforms, "缓存值不得被调用方修改")
+	require.Equal(t, []string{PlatformCline, PlatformOllamaCloud}, second.CandidatePlatforms, "缓存值不得被调用方修改")
 
 	_, err = svc.resolveCompositeModelOwnership(context.Background(), group, "other-model")
 	require.NoError(t, err)

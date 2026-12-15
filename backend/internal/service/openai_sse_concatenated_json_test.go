@@ -222,6 +222,20 @@ func testOpenAIWSv2RejectsMalformedEventBeforeWritingDownstream(t *testing.T, ma
 	require.True(t, captureConn.closed)
 }
 
+func TestOpenAIConcatenatedJSONGate(t *testing.T) {
+	const first = `{"type":"response.output_text.delta","delta":"} {"}`
+	const last = `{"type":"response.completed"}`
+	for _, separator := range []string{"", " \t\r\n "} {
+		docs, ok := splitOpenAIConcatenatedJSONDocuments([]byte(first + separator + last))
+		require.True(t, ok)
+		require.Equal(t, [][]byte{[]byte(first), []byte(last)}, docs)
+	}
+	for _, payload := range []string{first, last, first + "{", "[DONE]", `{"type":"x","content":[{},{}]}`} {
+		_, ok := splitOpenAIConcatenatedJSONDocuments([]byte(payload))
+		require.False(t, ok, payload)
+	}
+}
+
 func TestSplitOpenAIConcatenatedJSONDocumentsRejectsPayloadOverRepairLimit(t *testing.T) {
 	first := `{"type":"response.in_progress","padding":"` + strings.Repeat("x", 16*1024*1024) + `"}`
 	second := `{"type":"response.completed"}`

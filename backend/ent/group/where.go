@@ -295,6 +295,11 @@ func AllowLive(v bool) predicate.Group {
 	return predicate.Group(sql.FieldEQ(FieldAllowLive, v))
 }
 
+// CodexTicketEnabled applies equality check predicate on the "codex_ticket_enabled" field. It's identical to CodexTicketEnabledEQ.
+func CodexTicketEnabled(v bool) predicate.Group {
+	return predicate.Group(sql.FieldEQ(FieldCodexTicketEnabled, v))
+}
+
 // ForceOpenaiFast applies equality check predicate on the "force_openai_fast" field. It's identical to ForceOpenaiFastEQ.
 func ForceOpenaiFast(v bool) predicate.Group {
 	return predicate.Group(sql.FieldEQ(FieldForceOpenaiFast, v))
@@ -2303,6 +2308,16 @@ func AllowLiveEQ(v bool) predicate.Group {
 // AllowLiveNEQ applies the NEQ predicate on the "allow_live" field.
 func AllowLiveNEQ(v bool) predicate.Group {
 	return predicate.Group(sql.FieldNEQ(FieldAllowLive, v))
+}
+
+// CodexTicketEnabledEQ applies the EQ predicate on the "codex_ticket_enabled" field.
+func CodexTicketEnabledEQ(v bool) predicate.Group {
+	return predicate.Group(sql.FieldEQ(FieldCodexTicketEnabled, v))
+}
+
+// CodexTicketEnabledNEQ applies the NEQ predicate on the "codex_ticket_enabled" field.
+func CodexTicketEnabledNEQ(v bool) predicate.Group {
+	return predicate.Group(sql.FieldNEQ(FieldCodexTicketEnabled, v))
 }
 
 // ForceOpenaiFastEQ applies the EQ predicate on the "force_openai_fast" field.

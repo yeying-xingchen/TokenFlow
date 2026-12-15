@@ -15,10 +15,36 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/domain"
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/pagination"
 )
+
+var errRetiredPlatform = infraerrors.BadRequest("RETIRED_PLATFORM", "this platform has been retired")
+var errRetiredModel = infraerrors.BadRequest("RETIRED_MODEL", "this model has been retired")
+
+func retiredAdminPlatform(platform string) bool {
+	return domain.IsCNProviderPlatform(strings.ToLower(strings.TrimSpace(platform)))
+}
+
+func validateAccountModelSettings(credentials, extra map[string]any) error {
+	for _, key := range []string{"model_mapping", "compact_model_mapping"} {
+		for model, target := range stringMappingFromRaw(credentials[key]) {
+			if domain.IsRetiredModel(model) || domain.IsRetiredModel(target) {
+				return errRetiredModel
+			}
+		}
+	}
+	if _, ok := extra[OllamaCloudAllowedModelsExtraKey]; ok {
+		for _, model := range ollamaCloudOutboundModelNames(&Account{Extra: extra}) {
+			if domain.IsRetiredModel(model) {
+				return errRetiredModel
+			}
+		}
+	}
+	return nil
+}
 
 // Account management implementations
 func (s *adminServiceImpl) ListAccounts(ctx context.Context, page, pageSize int, platform, accountType, status, search string, groupID int64, privacyMode string, sortBy, sortOrder string) ([]Account, int64, error) {
@@ -255,6 +281,12 @@ func (s *adminServiceImpl) DuplicateAccount(ctx context.Context, id int64, actor
 
 	source, err := s.accountRepo.GetByID(ctx, id)
 	if err != nil {
+		return nil, err
+	}
+	if retiredAdminPlatform(source.Platform) {
+		return nil, errRetiredPlatform
+	}
+	if err := validateAccountModelSettings(source.Credentials, source.Extra); err != nil {
 		return nil, err
 	}
 	if source.IsCredentialShadow() {
@@ -572,6 +604,12 @@ func buildAccountForCreate(input *CreateAccountInput, accountExtra map[string]an
 }
 
 func (s *adminServiceImpl) CreateAccount(ctx context.Context, input *CreateAccountInput) (*Account, error) {
+	if retiredAdminPlatform(input.Platform) {
+		return nil, errRetiredPlatform
+	}
+	if err := validateAccountModelSettings(input.Credentials, input.Extra); err != nil {
+		return nil, err
+	}
 	accountExtra, err := normalizeOpenAILongContextBillingExtra(input.Platform, input.Extra)
 	if err != nil {
 		return nil, err
@@ -683,6 +721,12 @@ func (s *adminServiceImpl) CreateAccount(ctx context.Context, input *CreateAccou
 func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *UpdateAccountInput) (*Account, error) {
 	account, err := s.accountRepo.GetByID(ctx, id)
 	if err != nil {
+		return nil, err
+	}
+	if retiredAdminPlatform(account.Platform) {
+		return nil, errRetiredPlatform
+	}
+	if err := validateAccountModelSettings(input.Credentials, input.Extra); err != nil {
 		return nil, err
 	}
 	if account.Platform == PlatformTypeSafe && input.Type != "" && input.Type != AccountTypeAPIKey {
@@ -1168,6 +1212,9 @@ func (s *adminServiceImpl) UpdateAccountExtra(ctx context.Context, id int64, upd
 // BulkUpdateAccounts updates multiple accounts in one request.
 // It merges credentials/extra keys instead of overwriting the whole object.
 func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUpdateAccountsInput) (*BulkUpdateAccountsResult, error) {
+	if err := validateAccountModelSettings(input.Credentials, input.Extra); err != nil {
+		return nil, err
+	}
 	// Managed probe/session state may only enter through dedicated typed endpoints.
 	input.Extra = sanitizedCodexFingerprintExtraUpdates(input.Extra)
 	input.Extra = stripOpenAIAutoResetCreditManagedExtra(input.Extra, true)
@@ -1227,6 +1274,9 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 	targetsByID := make(map[int64]*Account, len(cachedTargets))
 	for _, account := range cachedTargets {
 		if account != nil {
+			if retiredAdminPlatform(account.Platform) && (input.Status == StatusActive || (input.Schedulable != nil && *input.Schedulable) || (input.ProbeEnabled != nil && *input.ProbeEnabled) || len(input.Credentials) > 0) {
+				return nil, errRetiredPlatform
+			}
 			targetsByID[account.ID] = account
 		}
 	}
@@ -1590,6 +1640,9 @@ func (s *adminServiceImpl) ClearAccountError(ctx context.Context, id int64) (*Ac
 	if err != nil {
 		return nil, err
 	}
+	if current != nil && retiredAdminPlatform(current.Platform) {
+		return nil, errRetiredPlatform
+	}
 	if current != nil && current.IsOllamaCloud() && current.Schedulable && !ollamaCloudSchedulableBySave(current) {
 		if err := validateOllamaCloudAccountModelPricingGate(s.billingService, current); err != nil {
 			return nil, err
@@ -1635,6 +1688,9 @@ func (s *adminServiceImpl) SetAccountSchedulable(ctx context.Context, id int64, 
 		account, err := s.accountRepo.GetByID(ctx, id)
 		if err != nil {
 			return nil, err
+		}
+		if retiredAdminPlatform(account.Platform) {
+			return nil, errRetiredPlatform
 		}
 		if account.IsOllamaCloud() && !ollamaCloudSchedulableBySave(account) {
 			if err := validateOllamaCloudAccountModelPricingGate(s.billingService, account); err != nil {

@@ -14,9 +14,18 @@ export default {
     login: '登录',
     getStarted: '立即开始',
     goToDashboard: '进入控制台',
-    // 新增：面向用户的价值主张
-    heroSubtitle: '一个密钥，畅用多个 AI 模型',
-    heroDescription: '无需管理多个订阅账号，一站式接入 Claude、GPT、Gemini 等主流 AI 服务',
+    overview: '首页',
+    capabilities: '平台能力',
+    usage: '用量查询',
+    guide: '接入指南',
+    quickstart: '快速接入',
+    heroSubtitle: '一个接口，连接多种 AI 模型',
+    heroDescription: '统一调用 OpenAI、Claude、Gemini 等主流模型，集中管理 API 密钥、用量与费用。',
+    compatible: '兼容主流模型',
+    example: '调用示例',
+    exampleHint: '在控制台创建密钥，设置环境变量 OPENAI_API_KEY，再将示例中的模型名替换为分组可用的模型。',
+    createKey: '创建 API 密钥',
+    copyExample: '复制示例',
     tags: {
       subscriptionToApi: '订阅转 API',
       stickySession: '会话保持',
@@ -50,12 +59,12 @@ export default {
       subtitle: '简单三步，开始省心使用 AI'
     },
     features: {
-      unifiedGateway: '一键接入',
-      unifiedGatewayDesc: '获取一个 API 密钥，即可调用所有已接入的 AI 模型，无需分别申请。',
-      multiAccount: '稳定可靠',
-      multiAccountDesc: '智能调度多个上游账号，自动切换和负载均衡，告别频繁报错。',
-      balanceQuota: '用多少付多少',
-      balanceQuotaDesc: '按实际使用量计费，支持设置配额上限，团队用量一目了然。'
+      unifiedGateway: '统一接入',
+      unifiedGatewayDesc: '用一个 API 密钥调用分组内的多种模型，沿用现有 SDK 和工具。',
+      multiAccount: '智能调度',
+      multiAccountDesc: '在多个上游账号间分配请求，遇到限流时自动切换可用账号。',
+      balanceQuota: '用量与配额',
+      balanceQuotaDesc: '按模型查看 Token 消耗与调用费用，为不同密钥设置用量上限。'
     },
     // 优势对比
     comparison: {
@@ -116,6 +125,8 @@ export default {
 
   // Key Usage Query Page
   keyUsage: {
+    showKey: '显示密钥',
+    hideKey: '隐藏密钥',
     title: 'API Key 用量查询',
     subtitle: '输入您的 API Key 以查看实时消费金额与使用状态',
     placeholder: 'sk-ant-mirror-xxxxxxxxxxxx',
@@ -192,8 +203,8 @@ export default {
 
   // Setup Wizard
   setup: {
-    title: 'Sub2API 安装向导',
-    description: '配置您的 Sub2API 实例',
+    title: '词流 安装向导',
+    description: '配置您的 词流 实例',
     database: {
       title: '数据库配置',
       description: '连接到您的 PostgreSQL 数据库',

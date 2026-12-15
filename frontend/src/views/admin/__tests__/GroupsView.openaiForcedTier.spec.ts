@@ -246,6 +246,41 @@ describe("GroupsView OpenAI forced service tier", () => {
     updateGroup.mockResolvedValue({});
   });
 
+  it("loads the OpenAI ticket preference and submits an explicit disable", async () => {
+    const wrapper = await openEditDialog({ ...sourceGroup, codex_ticket_enabled: true });
+    const preference = wrapper.get('[data-testid="edit-codex-ticket"] [role="switch"]');
+    expect(preference.attributes('aria-checked')).toBe('true');
+    await preference.trigger('click');
+    expect(await submit(wrapper)).toMatchObject({ codex_ticket_enabled: false });
+    wrapper.unmount();
+  });
+
+  it("only offers the preference on OpenAI groups and resets it across platforms", async () => {
+    listGroups.mockResolvedValue({ items: [], total: 0, page: 1, page_size: 20, pages: 0 });
+    const wrapper = mountView();
+    await flushPromises();
+    await wrapper.get('[data-tour="groups-create-btn"]').trigger('click');
+    const platform = wrapper.getComponent('[data-tour="group-form-platform"]');
+    const selector = '[data-testid="create-codex-ticket"] [role="switch"]';
+    expect(wrapper.find(selector).exists()).toBe(false);
+    platform.vm.$emit('update:modelValue', 'openai');
+    await flushPromises();
+    expect(wrapper.get(selector).attributes('aria-checked')).toBe('false');
+    await wrapper.get(selector).trigger('click');
+    platform.vm.$emit('update:modelValue', 'composite');
+    await flushPromises();
+    expect(wrapper.find(selector).exists()).toBe(false);
+    platform.vm.$emit('update:modelValue', 'openai');
+    await flushPromises();
+    expect(wrapper.get(selector).attributes('aria-checked')).toBe('false');
+    await wrapper.get(selector).trigger('click');
+    await wrapper.get('[data-tour="group-form-name"]').setValue('New group');
+    await wrapper.get('#create-group-form').trigger('submit');
+    await flushPromises();
+    expect(createGroup).toHaveBeenCalledWith(expect.objectContaining({ codex_ticket_enabled: true }));
+    wrapper.unmount();
+  });
+
   it("shows both switches off for a group that follows the client", async () => {
     const wrapper = await openEditDialog(sourceGroup);
 

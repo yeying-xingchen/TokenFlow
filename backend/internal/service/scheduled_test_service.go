@@ -12,6 +12,7 @@ var scheduledTestCronParser = cron.NewParser(cron.Minute | cron.Hour | cron.Dom 
 
 // ScheduledTestService provides CRUD operations for scheduled test plans and results.
 type ScheduledTestService struct {
+	accounts   AccountRepository
 	planRepo   ScheduledTestPlanRepository
 	resultRepo ScheduledTestResultRepository
 }
@@ -20,11 +21,21 @@ type ScheduledTestService struct {
 func NewScheduledTestService(
 	planRepo ScheduledTestPlanRepository,
 	resultRepo ScheduledTestResultRepository,
+	accounts AccountRepository,
 ) *ScheduledTestService {
 	return &ScheduledTestService{
+		accounts:   accounts,
 		planRepo:   planRepo,
 		resultRepo: resultRepo,
 	}
+}
+
+func (s *ScheduledTestService) validateTarget(ctx context.Context, plan *ScheduledTestPlan) error {
+	account, err := s.accounts.GetByID(ctx, plan.AccountID)
+	if err != nil {
+		return err
+	}
+	return validateAccountTestTarget(account, plan.ModelID)
 }
 
 // CreatePlan validates the cron expression, computes next_run_at, and persists the plan.
@@ -32,6 +43,9 @@ func (s *ScheduledTestService) CreatePlan(ctx context.Context, plan *ScheduledTe
 	nextRun, err := computeNextRun(plan.CronExpression, time.Now())
 	if err != nil {
 		return nil, fmt.Errorf("invalid cron expression: %w", err)
+	}
+	if err := s.validateTarget(ctx, plan); err != nil {
+		return nil, err
 	}
 	plan.NextRunAt = &nextRun
 
@@ -57,6 +71,11 @@ func (s *ScheduledTestService) UpdatePlan(ctx context.Context, plan *ScheduledTe
 	nextRun, err := computeNextRun(plan.CronExpression, time.Now())
 	if err != nil {
 		return nil, fmt.Errorf("invalid cron expression: %w", err)
+	}
+	if plan.Enabled {
+		if err := s.validateTarget(ctx, plan); err != nil {
+			return nil, err
+		}
 	}
 	plan.NextRunAt = &nextRun
 

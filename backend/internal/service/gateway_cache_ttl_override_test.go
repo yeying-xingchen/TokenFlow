@@ -108,9 +108,9 @@ func cacheTTLOverrideBoundaryResponse(test cacheTTLOverrideBoundaryCase, stream 
 			}
 			cache += `,"cache_creation_input_tokens":` + strconv.Itoa(aggregate)
 		}
-		return `{"id":"msg_cache","type":"message","role":"assistant","model":"k3","content":[],"usage":{` + base + `,` + cache + `}}`
+		return `{"id":"msg_cache","type":"message","role":"assistant","model":"gpt-oss:120b-cloud","content":[],"usage":{` + base + `,` + cache + `}}`
 	}
-	payload := "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_cache\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"k3\",\"content\":[],\"usage\":{" + base + "," + strings.TrimPrefix(test.snapshots[0], "{") + "}}\n\n"
+	payload := "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_cache\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"gpt-oss:120b-cloud\",\"content\":[],\"usage\":{" + base + "," + strings.TrimPrefix(test.snapshots[0], "{") + "}}\n\n"
 	for _, snapshot := range test.snapshots {
 		for range 2 {
 			payload += "event: message_delta\ndata: {\"type\":\"message_delta\",\"usage\":" + snapshot + "}\n\n"
@@ -142,26 +142,26 @@ func TestCacheTTLOverrideForwardBillingBoundary(t *testing.T) {
 					switch route {
 					case "nonstream":
 						var usage *ClaudeUsage
-						usage, err = service.handleNonStreamingResponse(context.Background(), response, ctx, account, "k3", "k3")
+						usage, err = service.handleNonStreamingResponse(context.Background(), response, ctx, account, "gpt-oss:120b-cloud", "gpt-oss:120b-cloud")
 						require.NotNil(t, usage)
 						result = &ForwardResult{Usage: *usage}
 					case "standard", "passthrough":
 						var streamed *streamingResult
 						if route == "standard" {
-							streamed, err = service.handleStreamingResponse(context.Background(), response, ctx, account, time.Now(), "k3", "k3", false)
+							streamed, err = service.handleStreamingResponse(context.Background(), response, ctx, account, time.Now(), "gpt-oss:120b-cloud", "gpt-oss:120b-cloud", false)
 						} else {
-							streamed, err = service.handleStreamingResponseAnthropicAPIKeyPassthrough(context.Background(), response, ctx, account, time.Now(), "k3")
+							streamed, err = service.handleStreamingResponseAnthropicAPIKeyPassthrough(context.Background(), response, ctx, account, time.Now(), "gpt-oss:120b-cloud")
 						}
 						require.NotNil(t, streamed)
 						result = &ForwardResult{Usage: *streamed.usage}
 					case "responses":
-						result, err = service.handleResponsesStreamingResponse(response, ctx, "k3", "k3", nil, time.Now(), apicompat.ResponsesClientToolMapping{})
+						result, err = service.handleResponsesStreamingResponse(response, ctx, "gpt-oss:120b-cloud", "gpt-oss:120b-cloud", nil, time.Now(), apicompat.ResponsesClientToolMapping{})
 					case "buffered responses":
-						result, err = service.handleResponsesBufferedStreamingResponse(response, ctx, "k3", "k3", nil, time.Now(), apicompat.ResponsesClientToolMapping{})
+						result, err = service.handleResponsesBufferedStreamingResponse(response, ctx, "gpt-oss:120b-cloud", "gpt-oss:120b-cloud", nil, time.Now(), apicompat.ResponsesClientToolMapping{})
 					case "chat":
-						result, err = service.handleCCStreamingFromAnthropic(response, ctx, "k3", "k3", nil, time.Now())
+						result, err = service.handleCCStreamingFromAnthropic(response, ctx, "gpt-oss:120b-cloud", "gpt-oss:120b-cloud", nil, time.Now())
 					case "buffered chat":
-						result, err = service.handleCCBufferedFromAnthropic(response, ctx, "k3", "k3", nil, time.Now())
+						result, err = service.handleCCBufferedFromAnthropic(response, ctx, "gpt-oss:120b-cloud", "gpt-oss:120b-cloud", nil, time.Now())
 					}
 					require.NoError(t, err)
 					require.NotNil(t, result)
@@ -255,13 +255,13 @@ func TestNativeCacheTTLOverridePreservesRawBillingBoundary(t *testing.T) {
 						}
 						upstream := &httpUpstreamRecorder{resp: &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{contentType}}, Body: io.NopCloser(strings.NewReader(payload))}}
 						service := &OpenAIGatewayService{cfg: rawChatCompletionsTestConfig(), httpUpstream: upstream, settingService: settings}
-						body := []byte(`{"model":"k3","max_tokens":32,"messages":[{"role":"user","content":"hi"}],"stream":` + strconv.FormatBool(stream) + `}`)
+						body := []byte(`{"model":"gpt-oss:120b-cloud","max_tokens":32,"messages":[{"role":"user","content":"hi"}],"stream":` + strconv.FormatBool(stream) + `}`)
 						path := "/v1/messages"
 						if route == "chat" {
 							path = "/v1/chat/completions"
 						} else if route == "responses" {
 							path = "/v1/responses"
-							body = []byte(`{"model":"k3","input":"hi","stream":` + strconv.FormatBool(stream) + `}`)
+							body = []byte(`{"model":"gpt-oss:120b-cloud","input":"hi","stream":` + strconv.FormatBool(stream) + `}`)
 						}
 						recorder := httptest.NewRecorder()
 						ctx, _ := gin.CreateTestContext(recorder)
@@ -353,7 +353,7 @@ func TestCacheTTLOverrideForwardPreservesAbsentDetails(t *testing.T) {
 				t.Run(details+"/stream="+strconv.FormatBool(stream)+"/"+target, func(t *testing.T) {
 					account, settings, _ := cacheTTLOverrideBoundaryAccount(t, "account/"+target)
 					usage := `{"input_tokens":10,"output_tokens":2,"cache_creation_input_tokens":100` + details + `}`
-					payload := `{"id":"msg_cache","type":"message","role":"assistant","model":"k3","content":[],"usage":` + usage + `}`
+					payload := `{"id":"msg_cache","type":"message","role":"assistant","model":"gpt-oss:120b-cloud","content":[],"usage":` + usage + `}`
 					contentType := "application/json"
 					if stream {
 						payload = "event: message_start\ndata: {\"type\":\"message_start\",\"message\":" + payload + "}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
@@ -366,9 +366,9 @@ func TestCacheTTLOverrideForwardPreservesAbsentDetails(t *testing.T) {
 					service := &GatewayService{cfg: &config.Config{}, rateLimitService: &RateLimitService{}, settingService: settings}
 					var err error
 					if stream {
-						_, err = service.handleStreamingResponse(context.Background(), response, ctx, account, time.Now(), "k3", "k3", false)
+						_, err = service.handleStreamingResponse(context.Background(), response, ctx, account, time.Now(), "gpt-oss:120b-cloud", "gpt-oss:120b-cloud", false)
 					} else {
-						_, err = service.handleNonStreamingResponse(context.Background(), response, ctx, account, "k3", "k3")
+						_, err = service.handleNonStreamingResponse(context.Background(), response, ctx, account, "gpt-oss:120b-cloud", "gpt-oss:120b-cloud")
 					}
 					require.NoError(t, err)
 					if !stream {

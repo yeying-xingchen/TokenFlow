@@ -8,7 +8,7 @@ package service
 //   c. sticky 缓存命名空间保持 openai: 前缀，legacy 读回退/双写不变；
 //   d. 失败排除首账号后跨平台选中并粘新账号，池不塌缩；
 //   e. 换 group 不复用绑定、换 model 重新资格检查；
-//   f. claims 谓词：官方 deepseek 空 mapping 参与、opencode_go 需显式 mapping、
+//   f. claims 谓词：官方 OpenAI 空 mapping 参与、opencode_go 需显式 mapping、
 //      无关平台空 mapping 不入池；
 //   g. 全部候选瞬态不可用时保持无容量错误语义（ErrNoAvailableAccounts）；
 //   h. previous_response_id pin 归属保持：pool 内仍优先同账号；账号失效按原策略
@@ -193,26 +193,26 @@ func TestOpenAICompositePool_SelectsAcrossPlatformsByPriorityAndLoad(t *testing.
 	// 公开模型 my-model 由两个平台账号分别经显式映射 claim（claims 规则 A），
 	// 保证同模型可跨平台比较 priority/load。
 	model := "my-model"
-	pool := []string{PlatformDeepseek, PlatformOpenAI}
+	pool := []string{PlatformCommandCode, PlatformOpenAI}
 	ctx := WithCompositeCandidatePlatforms(context.Background(), pool)
 
-	build := func(deepseekPriority, openaiPriority int, deepseekUsed, openaiUsed *time.Time) (*OpenAIGatewayService, *compositePoolTestRepo) {
+	build := func(commandPriority, openaiPriority int, commandUsed, openaiUsed *time.Time) (*OpenAIGatewayService, *compositePoolTestRepo) {
 		repo := &compositePoolTestRepo{accounts: []Account{
-			compositePoolTestAccount(33001, PlatformDeepseek, groupID, deepseekPriority, map[string]any{"my-model": "deepseek-chat"}),
+			compositePoolTestAccount(33001, PlatformCommandCode, groupID, commandPriority, map[string]any{"my-model": "openai/gpt-4.1-mini"}),
 			compositePoolTestAccount(33002, PlatformOpenAI, groupID, openaiPriority, map[string]any{"my-model": "gpt-4o"}),
 		}}
-		repo.accounts[0].LastUsedAt = deepseekUsed
+		repo.accounts[0].LastUsedAt = commandUsed
 		repo.accounts[1].LastUsedAt = openaiUsed
 		return newCompositePoolTestService(repo.accounts, &compositePoolTestCache{}), repo
 	}
 
-	// priority 更小者跨平台获胜：openai(0) 压过 deepseek(5)。
+	// priority 更小者跨平台获胜：openai(0) 压过 command_code(5)。
 	svc, _ := build(5, 0, nil, nil)
 	selected, err := svc.SelectAccountForModelWithExclusions(ctx, &groupID, "", model, nil)
 	require.NoError(t, err)
 	require.EqualValues(t, 33002, selected.ID)
 
-	// 反转 priority：deepseek(0) 获胜。
+	// 反转 priority：command_code(0) 获胜。
 	svc, _ = build(0, 5, nil, nil)
 	selected, err = svc.SelectAccountForModelWithExclusions(ctx, &groupID, "", model, nil)
 	require.NoError(t, err)
@@ -242,16 +242,16 @@ func TestOpenAICompositePool_StickySessionPersistsAcrossRequestsAndLoadChange(t 
 	groupID := int64(22002)
 	model := "my-model"
 	sessionHash := "sesspoolb00000001"
-	ctx := WithCompositeCandidatePlatforms(context.Background(), []string{PlatformDeepseek, PlatformOpenAI})
+	ctx := WithCompositeCandidatePlatforms(context.Background(), []string{PlatformCommandCode, PlatformOpenAI})
 
 	repo := &compositePoolTestRepo{accounts: []Account{
-		compositePoolTestAccount(33001, PlatformDeepseek, groupID, 0, map[string]any{"my-model": "deepseek-chat"}),
+		compositePoolTestAccount(33001, PlatformCommandCode, groupID, 0, map[string]any{"my-model": "openai/gpt-4.1-mini"}),
 		compositePoolTestAccount(33002, PlatformOpenAI, groupID, 0, map[string]any{"my-model": "gpt-4o"}),
 	}}
 	cache := &compositePoolTestCache{}
 	svc := newCompositePoolTestService(repo.accounts, cache)
 
-	// 首次：候选池按序选中 deepseek 并写绑定。
+	// 首次：候选池按序选中 command_code 并写绑定。
 	first, err := svc.SelectAccountForModelWithExclusions(ctx, &groupID, sessionHash, model, nil)
 	require.NoError(t, err)
 	require.EqualValues(t, 33001, first.ID)
@@ -318,10 +318,10 @@ func TestOpenAICompositePool_StickyCacheKeyOpenAINamespaceAndLegacyCompat(t *tes
 	// 候选数 1→2 命名空间不变：池选中后写入的仍全部是 openai: 前缀。
 	poolCache := &compositePoolTestCache{}
 	svc3 := newCompositePoolTestService([]Account{
-		compositePoolTestAccount(34001, PlatformDeepseek, groupID, 0, map[string]any{"my-model": "deepseek-chat"}),
+		compositePoolTestAccount(34001, PlatformCommandCode, groupID, 0, map[string]any{"my-model": "openai/gpt-4.1-mini"}),
 		compositePoolTestAccount(34002, PlatformOpenAI, groupID, 0, map[string]any{"my-model": "gpt-4o"}),
 	}, poolCache)
-	poolCtx := WithCompositeCandidatePlatforms(context.Background(), []string{PlatformDeepseek, PlatformOpenAI})
+	poolCtx := WithCompositeCandidatePlatforms(context.Background(), []string{PlatformCommandCode, PlatformOpenAI})
 	_, err = svc3.SelectAccountForModelWithExclusions(poolCtx, &groupID, sessionHash, "my-model", nil)
 	require.NoError(t, err)
 	require.NotEmpty(t, poolCache.setKeys)
@@ -339,11 +339,11 @@ func TestOpenAICompositePool_FailoverExcludesFailedAccountAndSticksToNewPlatform
 	groupID := int64(22004)
 	model := "my-model"
 	sessionHash := "sesspoold00000001"
-	pool := []string{PlatformDeepseek, PlatformOpenAI}
+	pool := []string{PlatformCommandCode, PlatformOpenAI}
 	ctx := WithCompositeCandidatePlatforms(context.Background(), pool)
 
 	repo := &compositePoolTestRepo{accounts: []Account{
-		compositePoolTestAccount(33001, PlatformDeepseek, groupID, 0, map[string]any{"my-model": "deepseek-chat"}),
+		compositePoolTestAccount(33001, PlatformCommandCode, groupID, 0, map[string]any{"my-model": "openai/gpt-4.1-mini"}),
 		compositePoolTestAccount(33002, PlatformOpenAI, groupID, 0, map[string]any{"my-model": "gpt-4o"}),
 	}}
 	cache := &compositePoolTestCache{}
@@ -382,10 +382,10 @@ func TestOpenAICompositePool_StickyGroupIsolationAndModelRequalification(t *test
 	groupA := int64(22005)
 	groupB := int64(22006)
 	sessionHash := "sesspoole00000001"
-	ctx := WithCompositeCandidatePlatforms(context.Background(), []string{PlatformDeepseek, PlatformOpenAI})
+	ctx := WithCompositeCandidatePlatforms(context.Background(), []string{PlatformCommandCode, PlatformOpenAI})
 
 	repo := &compositePoolTestRepo{accounts: []Account{
-		compositePoolTestAccount(33001, PlatformDeepseek, groupA, 0, map[string]any{"model-a": "x-a"}),
+		compositePoolTestAccount(33001, PlatformCommandCode, groupA, 0, map[string]any{"model-a": "x-a"}),
 		compositePoolTestAccount(33002, PlatformOpenAI, groupA, 0, map[string]any{"model-b": "x-b"}),
 	}}
 	cache := &compositePoolTestCache{}
@@ -419,33 +419,32 @@ func TestOpenAICompositePool_ClaimsPredicateGatesPoolMembership(t *testing.T) {
 	resetOpenAIAdvancedSchedulerSettingCacheForTest()
 	defer resetOpenAIAdvancedSchedulerSettingCacheForTest()
 
-	poolCtx := WithCompositeCandidatePlatforms(context.Background(), []string{PlatformKimi, PlatformDeepseek, PlatformOpenCodeGo})
-	deepseekAccount := compositePoolTestAccount(35001, PlatformDeepseek, 22007, 0, nil)
-	kimiAccount := compositePoolTestAccount(35002, PlatformKimi, 22007, 0, nil)
-	opencodeMapped := compositePoolTestAccount(35003, PlatformOpenCodeGo, 22007, 0, map[string]any{"my-model": "deepseek-chat"})
+	poolCtx := WithCompositeCandidatePlatforms(context.Background(), []string{PlatformCline, PlatformOpenAI, PlatformOpenCodeGo})
+	openAIAccount := compositePoolTestAccount(35001, PlatformOpenAI, 22007, 0, nil)
+	clineAccount := compositePoolTestAccount(35002, PlatformCline, 22007, 0, nil)
+	opencodeMapped := compositePoolTestAccount(35003, PlatformOpenCodeGo, 22007, 0, map[string]any{"my-model": "omen-alpha"})
 
-	// 官方 deepseek 空 mapping：native detector 命中 → 可 claim。
-	// 使用受支持的 DeepSeek 模型名（空 mapping native claim 受官方白名单约束）。
-	require.True(t, openAISchedulingModelSupported(poolCtx, &deepseekAccount, "deepseek-flash", false))
+	// 官方 OpenAI 空 mapping：native detector 命中 → 可 claim。
+	require.True(t, openAISchedulingModelSupported(poolCtx, &openAIAccount, "gpt-5.4", false))
 	// 无关平台空 mapping：不得凭 IsModelSupported 的 allow-all 冒领。
-	require.False(t, openAISchedulingModelSupported(poolCtx, &kimiAccount, "deepseek-chat", false))
-	require.True(t, kimiAccount.IsModelSupported("deepseek-chat"), "旧语义 allow-all 仍成立，池路径必须改用 claims 谓词")
+	require.False(t, openAISchedulingModelSupported(poolCtx, &clineAccount, "gpt-4.1-mini", false))
+	require.True(t, clineAccount.IsModelSupported("gpt-4.1-mini"), "旧语义 allow-all 仍成立，池路径必须改用 claims 谓词")
 	// opencode_go：显式 mapping 命中可入池，空/未命中不入。
 	require.True(t, openAISchedulingModelSupported(poolCtx, &opencodeMapped, "my-model", false))
-	require.False(t, openAISchedulingModelSupported(poolCtx, &opencodeMapped, "deepseek-chat", false))
+	require.False(t, openAISchedulingModelSupported(poolCtx, &opencodeMapped, "gpt-4.1-mini", false))
 	// 非 pool 请求保持 IsModelSupported 原语义。
-	require.True(t, openAISchedulingModelSupported(context.Background(), &kimiAccount, "deepseek-chat", false))
+	require.True(t, openAISchedulingModelSupported(context.Background(), &clineAccount, "gpt-4.1-mini", false))
 
 	// 资格检查命名否决点。
-	reason := openAICompatibleAccountEligibilityFailureReason(poolCtx, &kimiAccount, PlatformOpenAI, "deepseek-chat", false, "")
+	reason := openAICompatibleAccountEligibilityFailureReason(poolCtx, &clineAccount, PlatformOpenAI, "gpt-4.1-mini", false, "")
 	require.Equal(t, "model_not_supported", reason)
 
-	// 选号层：kimi 被过滤，deepseek 入选。
+	// 选号层：cline 被过滤，OpenAI 入选。
 	groupID := int64(22007)
-	repo := &compositePoolTestRepo{accounts: []Account{deepseekAccount, kimiAccount}}
+	repo := &compositePoolTestRepo{accounts: []Account{openAIAccount, clineAccount}}
 	cache := &compositePoolTestCache{}
 	svc := newCompositePoolTestService(repo.accounts, cache)
-	selection, err := svc.SelectAccountForModelWithExclusions(poolCtx, &groupID, "", "deepseek-flash", nil)
+	selection, err := svc.SelectAccountForModelWithExclusions(poolCtx, &groupID, "", "gpt-5.4", nil)
 	require.NoError(t, err)
 	require.EqualValues(t, 35001, selection.ID)
 }
@@ -457,20 +456,20 @@ func TestOpenAICompositePool_AllTransientUnavailableKeepsNoCapacityError(t *test
 	defer resetOpenAIAdvancedSchedulerSettingCacheForTest()
 
 	groupID := int64(22008)
-	ctx := WithCompositeCandidatePlatforms(context.Background(), []string{PlatformDeepseek, PlatformOpenAI})
+	ctx := WithCompositeCandidatePlatforms(context.Background(), []string{PlatformCommandCode, PlatformOpenAI})
 
 	rateLimitedUntil := time.Now().Add(time.Hour)
-	deepseekAccount := compositePoolTestAccount(33001, PlatformDeepseek, 22008, 0, nil)
-	deepseekAccount.RateLimitResetAt = &rateLimitedUntil
+	commandAccount := compositePoolTestAccount(33001, PlatformCommandCode, 22008, 0, map[string]any{"gpt-5.4": "openai/gpt-4.1-mini"})
+	commandAccount.RateLimitResetAt = &rateLimitedUntil
 	openaiAccount := compositePoolTestAccount(33002, PlatformOpenAI, 22008, 0, nil)
 	openaiAccount.RateLimitResetAt = &rateLimitedUntil
 
-	svc := newCompositePoolTestService([]Account{deepseekAccount, openaiAccount}, &compositePoolTestCache{})
-	_, err := svc.SelectAccountForModelWithExclusions(ctx, &groupID, "", "deepseek-chat", nil)
+	svc := newCompositePoolTestService([]Account{commandAccount, openaiAccount}, &compositePoolTestCache{})
+	_, err := svc.SelectAccountForModelWithExclusions(ctx, &groupID, "", "gpt-5.4", nil)
 	require.Error(t, err)
 	require.True(t, errors.Is(err, ErrNoAvailableAccounts), "pool 全部瞬态不可用应保持无容量错误，got %v", err)
 	require.False(t, errors.Is(err, ErrNoAvailableCompactAccounts))
-	require.Contains(t, err.Error(), "no available OpenAI accounts supporting model: deepseek-chat")
+	require.Contains(t, err.Error(), "no available OpenAI accounts supporting model: gpt-5.4")
 }
 
 // ---- h. previous_response_id pin 归属保持 ----
@@ -482,13 +481,13 @@ func TestOpenAICompositePool_PreviousResponseIDPinStaysWithOwnerAccount(t *testi
 	groupID := int64(22009)
 	responseID := "resp_pool_h_0001"
 	model := "gpt-5.1"
-	pool := []string{PlatformDeepseek, PlatformOpenAI}
+	pool := []string{PlatformCommandCode, PlatformOpenAI}
 
 	newRepo := func() *compositePoolTestRepo {
-		// A1（openai，空 mapping）native claim gpt-5.1；A2（deepseek）显式映射 claim 同模型。
+		// A1（openai，空 mapping）native claim gpt-5.1；A2（command_code）显式映射 claim 同模型。
 		return &compositePoolTestRepo{accounts: []Account{
 			compositePoolTestAccount(33001, PlatformOpenAI, groupID, 0, nil),
-			compositePoolTestAccount(33002, PlatformDeepseek, groupID, 0, map[string]any{"gpt-5.1": "deepseek-chat"}),
+			compositePoolTestAccount(33002, PlatformCommandCode, groupID, 0, map[string]any{"gpt-5.1": "openai/gpt-4.1-mini"}),
 		}}
 	}
 
@@ -543,7 +542,7 @@ func TestOpenAICompositePool_PreviousResponseIDPinStaysWithOwnerAccount(t *testi
 	store = svc.getOpenAIWSStateStore()
 	require.NotNil(t, store)
 	require.NoError(t, store.BindResponseAccount(ctx, groupID, responseID, 33001, time.Hour))
-	narrowCtx := WithCompositeCandidatePlatforms(context.Background(), []string{PlatformDeepseek})
+	narrowCtx := WithCompositeCandidatePlatforms(context.Background(), []string{PlatformCommandCode})
 	selection, decision, err = svc.SelectAccountWithScheduler(narrowCtx, &groupID, responseID, "", model, nil, OpenAIUpstreamTransportAny, false)
 	require.NoError(t, err)
 	require.NotNil(t, selection)
@@ -603,21 +602,21 @@ func TestOpenAICompositePool_AdvancedSchedulerStickyRespectsPoolMembership(t *te
 
 	repo := &compositePoolTestRepo{accounts: []Account{
 		compositePoolTestAccount(33001, PlatformOpenAI, groupID, 0, nil),
-		compositePoolTestAccount(33002, PlatformDeepseek, groupID, 5, map[string]any{"gpt-5.1": "deepseek-chat"}),
-		compositePoolTestAccount(33003, PlatformKimi, groupID, 0, map[string]any{"gpt-5.1": "kimi-chat"}),
+		compositePoolTestAccount(33002, PlatformCommandCode, groupID, 5, map[string]any{"gpt-5.1": "openai/gpt-4.1-mini"}),
+		compositePoolTestAccount(33003, PlatformCline, groupID, 0, map[string]any{"gpt-5.1": "anthropic/claude-sonnet-4-6"}),
 	}}
 
 	// sticky 命中池内账号：保持粘连。
 	cache := &compositePoolTestCache{}
 	svc := newCompositePoolAdvancedTestService(t, repo.accounts, cache)
-	ctx := WithCompositeCandidatePlatforms(context.Background(), []string{PlatformDeepseek, PlatformOpenAI})
+	ctx := WithCompositeCandidatePlatforms(context.Background(), []string{PlatformCommandCode, PlatformOpenAI})
 	require.NoError(t, svc.BindStickySession(ctx, &groupID, sessionHash, 33001))
 	selection, decision, err := svc.SelectAccountWithScheduler(ctx, &groupID, "", sessionHash, model, nil, OpenAIUpstreamTransportAny, false)
 	require.NoError(t, err)
 	require.EqualValues(t, 33001, selection.Account.ID)
 	require.True(t, decision.StickySessionHit)
 
-	// sticky 指向池外账号（kimi 不在候选池）：绑定清理，回落池内选号。
+	// sticky 指向池外账号（cline 不在候选池）：绑定清理，回落池内选号。
 	cache2 := &compositePoolTestCache{}
 	svc2 := newCompositePoolAdvancedTestService(t, repo.accounts, cache2)
 	require.NoError(t, svc2.BindStickySession(ctx, &groupID, sessionHash, 33003))
@@ -644,11 +643,11 @@ func TestOpenAICompositePool_StickyMissAfterAccountLeavesGroupOrLosesMapping(t *
 
 	newAccounts := func() []Account {
 		return []Account{
-			compositePoolTestAccount(33001, PlatformDeepseek, groupID, 0, map[string]any{"my-model": "deepseek-chat"}),
+			compositePoolTestAccount(33001, PlatformCommandCode, groupID, 0, map[string]any{"my-model": "openai/gpt-4.1-mini"}),
 			compositePoolTestAccount(33002, PlatformOpenAI, groupID, 5, map[string]any{"my-model": "gpt-4o"}),
 		}
 	}
-	ctx := WithCompositeCandidatePlatforms(context.Background(), []string{PlatformDeepseek, PlatformOpenAI})
+	ctx := WithCompositeCandidatePlatforms(context.Background(), []string{PlatformCommandCode, PlatformOpenAI})
 
 	t.Run("advanced_scheduler_sticky", func(t *testing.T) {
 		repo := &compositePoolTestRepo{accounts: newAccounts()}
@@ -712,29 +711,29 @@ func TestOpenAICompositePool_StickyMissAfterAccountLeavesGroupOrLosesMapping(t *
 
 func TestOpenAICompositePool_ExplicitForcePlatformOverridesPool(t *testing.T) {
 	groupID := int64(22012)
-	pool := []string{PlatformKimi, PlatformOpenAI}
+	pool := []string{PlatformCline, PlatformOpenAI}
 	resolvedCtx := WithResolvedTargetPlatform(
 		WithCompositeCandidatePlatforms(context.Background(), pool),
-		PlatformDeepseek,
+		PlatformCommandCode,
 	)
 
 	// resolved 存在时池视为不活跃：平台门回退到单平台相等语义。
 	require.False(t, openAICompositePoolActive(resolvedCtx))
-	deepseekAccount := compositePoolTestAccount(36001, PlatformDeepseek, groupID, 0, map[string]any{"my-model": "deepseek-chat"})
-	kimiAccount := compositePoolTestAccount(36002, PlatformKimi, groupID, 0, map[string]any{"my-model": "kimi-chat"})
-	require.True(t, openAISchedulingPlatformMatchesAccount(resolvedCtx, &deepseekAccount, PlatformDeepseek))
-	require.False(t, openAISchedulingPlatformMatchesAccount(resolvedCtx, &kimiAccount, PlatformDeepseek))
+	commandAccount := compositePoolTestAccount(36001, PlatformCommandCode, groupID, 0, map[string]any{"my-model": "openai/gpt-4.1-mini"})
+	clineAccount := compositePoolTestAccount(36002, PlatformCline, groupID, 0, map[string]any{"my-model": "anthropic/claude-sonnet-4-6"})
+	require.True(t, openAISchedulingPlatformMatchesAccount(resolvedCtx, &commandAccount, PlatformCommandCode))
+	require.False(t, openAISchedulingPlatformMatchesAccount(resolvedCtx, &clineAccount, PlatformCommandCode))
 
 	// listSchedulableAccounts 只读取 resolved 平台桶，不合并候选池。
-	repo := &compositePoolTestRepo{accounts: []Account{deepseekAccount, kimiAccount}}
+	repo := &compositePoolTestRepo{accounts: []Account{commandAccount, clineAccount}}
 	svc := newCompositePoolTestService(repo.accounts, &compositePoolTestCache{})
-	accounts, err := svc.listSchedulableAccounts(resolvedCtx, &groupID, PlatformDeepseek)
+	accounts, err := svc.listSchedulableAccounts(resolvedCtx, &groupID, PlatformCommandCode)
 	require.NoError(t, err)
 	require.Len(t, accounts, 1)
 	require.EqualValues(t, 36001, accounts[0].ID)
 
 	// 选号结果同样只落在 resolved 平台账号上。
-	selected, err := svc.selectAccountForModelWithExclusions(resolvedCtx, &groupID, PlatformDeepseek, "", "my-model", nil, false, 0, "", false)
+	selected, err := svc.selectAccountForModelWithExclusions(resolvedCtx, &groupID, PlatformCommandCode, "", "my-model", nil, false, 0, "", false)
 	require.NoError(t, err)
 	require.EqualValues(t, 36001, selected.ID)
 }
@@ -769,16 +768,16 @@ func TestOpenAICompositePool_PassthroughStaleMappingSelectionException(t *testin
 	require.EqualValues(t, 37001, selected.ID,
 		"passthrough 残留 mapping 未命中应经选号期例外入选（peer priority 相同，按池序先到）")
 
-	// 无 openai 候选：passthrough openai 账号不得越池，选中池内 deepseek。
-	repoCtx := WithCompositeCandidatePlatforms(context.Background(), []string{PlatformDeepseek})
-	deepseekPeer := compositePoolTestAccount(37003, PlatformDeepseek, 22013, 0, map[string]any{"my-model": "deepseek-chat"})
-	svc2 := newCompositePoolTestService([]Account{newPassthroughAccount(), deepseekPeer}, &compositePoolTestCache{})
+	// 无 openai 候选：passthrough openai 账号不得越池，选中池内 command_code。
+	repoCtx := WithCompositeCandidatePlatforms(context.Background(), []string{PlatformCommandCode})
+	commandPeer := compositePoolTestAccount(37003, PlatformCommandCode, 22013, 0, map[string]any{"my-model": "openai/gpt-4.1-mini"})
+	svc2 := newCompositePoolTestService([]Account{newPassthroughAccount(), commandPeer}, &compositePoolTestCache{})
 	selected, err = svc2.SelectAccountForModelWithExclusions(repoCtx, &groupID, "", "my-model", nil)
 	require.NoError(t, err)
 	require.EqualValues(t, 37003, selected.ID, "passthrough 不得越出候选池")
 
 	// 池内无任何可服务账号（仅 passthrough 残留 mapping 且其平台不在池）：无容量。
-	onlyPassthroughCtx := WithCompositeCandidatePlatforms(context.Background(), []string{PlatformDeepseek})
+	onlyPassthroughCtx := WithCompositeCandidatePlatforms(context.Background(), []string{PlatformCommandCode})
 	svc3 := newCompositePoolTestService([]Account{newPassthroughAccount()}, &compositePoolTestCache{})
 	_, err = svc3.SelectAccountForModelWithExclusions(onlyPassthroughCtx, &groupID, "", "my-model", nil)
 	require.Error(t, err)
@@ -796,7 +795,7 @@ func TestOpenAICompositePool_PassthroughStaleMappingSelectionException(t *testin
 	oauthPassthrough := compositePoolTestAccount(37004, PlatformOpenAI, 22013, 0, nil)
 	oauthPassthrough.Type = AccountTypeOAuth
 	oauthPassthrough.Extra = map[string]any{"openai_oauth_passthrough": true}
-	require.False(t, openAISchedulingModelSupported(poolCtx, &oauthPassthrough, "deepseek-chat", false))
+	require.False(t, openAISchedulingModelSupported(poolCtx, &oauthPassthrough, "claude-sonnet-4-6", false))
 	require.False(t, openAISchedulingModelSupported(poolCtx, &oauthPassthrough, "gpt-5.5", false))
 	require.True(t, openAISchedulingModelSupported(poolCtx, &oauthPassthrough, "gpt-5.4", false))
 
@@ -805,34 +804,34 @@ func TestOpenAICompositePool_PassthroughStaleMappingSelectionException(t *testin
 	// 模型仍保持无声明。
 	stalePassthrough := newPassthroughAccount()
 	require.Equal(t, CompositeClaimExplicit, CompositeAccountClaimStrength(&stalePassthrough, "gpt-5.4"))
-	require.Equal(t, CompositeClaimNone, CompositeAccountClaimStrength(&stalePassthrough, "deepseek-flash"))
+	require.Equal(t, CompositeClaimNone, CompositeAccountClaimStrength(&stalePassthrough, "claude-sonnet-4-6"))
 
 	// openAICompositePoolAllowsAccount 同步排除 deniedPlatforms。
 	deniedOpenAICtx := WithCompositePoolDeniedPlatforms(poolCtx, []string{PlatformOpenAI})
 	require.False(t, openAICompositePoolAllowsAccount(deniedOpenAICtx, &strictPeer))
 }
 
-// ---- composite account_pool 下 CN/OpenCode 的 previous_response_id 归属 ----
+// ---- composite account_pool 下 Command Code/OpenCode 的 previous_response_id 归属 ----
 //
 // 底层事实：bindHTTPResponseAccount（openai_gateway_response_handling.go）对
-// CN/OpenCode native HTTP Responses 同样经 OpenAIWSStateStore.BindResponseAccount
+// Command Code/OpenCode native HTTP Responses 同样经 OpenAIWSStateStore.BindResponseAccount
 // 写绑定，但 resolveAccountByPreviousResponseIDForCapability 原来只认 OpenAI 平台。
 // 放宽仅限「池上下文 + OpenAI 兼容族 APIKey」；OAuth/SetupToken/WS/单平台规则
 // 不扩大，models/group/pool/health/capability/excluded 全部原门保留。
 
-func TestOpenAICompositePool_PreviousResponseIDCNAndOpenCodePoolOwners(t *testing.T) {
+func TestOpenAICompositePool_PreviousResponseIDCompatiblePoolOwners(t *testing.T) {
 	resetOpenAIAdvancedSchedulerSettingCacheForTest()
 	defer resetOpenAIAdvancedSchedulerSettingCacheForTest()
 
 	groupID := int64(22014)
-	responseID := "resp_pool_cn_0001"
+	responseID := "resp_pool_compatible_0001"
 	model := "my-model"
 
 	newAccounts := func() []Account {
 		return []Account{
-			compositePoolTestAccount(38001, PlatformDeepseek, groupID, 0, map[string]any{"my-model": "deepseek-chat"}),
-			compositePoolTestAccount(38002, PlatformKimi, groupID, 0, map[string]any{"my-model": "kimi-chat"}),
-			compositePoolTestAccount(38003, PlatformOpenCodeGo, groupID, 0, map[string]any{"my-model": "oc-chat"}),
+			compositePoolTestAccount(38001, PlatformCommandCode, groupID, 0, map[string]any{"my-model": "openai/gpt-4.1-mini"}),
+			compositePoolTestAccount(38002, PlatformCline, groupID, 0, map[string]any{"my-model": "anthropic/claude-sonnet-4-6"}),
+			compositePoolTestAccount(38003, PlatformOpenCodeGo, groupID, 0, map[string]any{"my-model": "gpt-5.6-luna"}),
 		}
 	}
 	buildSvc := func(t *testing.T, accounts []Account) (*OpenAIGatewayService, OpenAIWSStateStore) {
@@ -842,9 +841,9 @@ func TestOpenAICompositePool_PreviousResponseIDCNAndOpenCodePoolOwners(t *testin
 		require.NotNil(t, store)
 		return svc, store
 	}
-	poolCtx := WithCompositeCandidatePlatforms(context.Background(), []string{PlatformDeepseek, PlatformKimi, PlatformOpenCodeGo})
+	poolCtx := WithCompositeCandidatePlatforms(context.Background(), []string{PlatformCommandCode, PlatformCline, PlatformOpenCodeGo})
 
-	// 1) CN（deepseek APIKey）有效绑定：命中并原 key 续接。
+	// 1) Command Code APIKey 有效绑定：命中并原 key 续接。
 	repo := &compositePoolTestRepo{accounts: newAccounts()}
 	svc, store := buildSvc(t, repo.accounts)
 	require.NoError(t, store.BindResponseAccount(poolCtx, groupID, responseID, 38001, time.Hour))
@@ -852,7 +851,7 @@ func TestOpenAICompositePool_PreviousResponseIDCNAndOpenCodePoolOwners(t *testin
 	require.NoError(t, err)
 	require.NotNil(t, selection)
 	require.EqualValues(t, 38001, selection.Account.ID)
-	require.True(t, decision.StickyPreviousHit, "CN 有效 owner 应命中 pin")
+	require.True(t, decision.StickyPreviousHit, "Command Code 有效 owner 应命中 pin")
 	bound, err := store.GetResponseAccount(poolCtx, groupID, responseID)
 	require.NoError(t, err)
 	require.EqualValues(t, 38001, bound, "命中后原 key 续接同账号")
@@ -867,11 +866,11 @@ func TestOpenAICompositePool_PreviousResponseIDCNAndOpenCodePoolOwners(t *testin
 	require.EqualValues(t, 38003, selection.Account.ID)
 	require.True(t, decision.StickyPreviousHit, "OpenCode 有效 owner 应命中 pin")
 
-	// 3) 池外：绑定指向 kimi 但本次池只有 deepseek——无 hit、绑定保留、不跨池带走。
+	// 3) 池外：绑定指向 cline 但本次池只有 command_code——无 hit、绑定保留、不跨池带走。
 	repo = &compositePoolTestRepo{accounts: newAccounts()}
 	svc, store = buildSvc(t, repo.accounts)
 	require.NoError(t, store.BindResponseAccount(poolCtx, groupID, responseID, 38002, time.Hour))
-	narrowCtx := WithCompositeCandidatePlatforms(context.Background(), []string{PlatformDeepseek})
+	narrowCtx := WithCompositeCandidatePlatforms(context.Background(), []string{PlatformCommandCode})
 	selection, decision, err = svc.SelectAccountWithScheduler(narrowCtx, &groupID, responseID, "", model, nil, OpenAIUpstreamTransportAny, false)
 	require.NoError(t, err)
 	require.NotNil(t, selection)
@@ -938,15 +937,15 @@ func TestOpenAICompositePool_PreviousResponseIDCNAndOpenCodePoolOwners(t *testin
 	require.NoError(t, err)
 	require.EqualValues(t, 38001, bound, "被排除账号绑定保留")
 
-	// 8) 单平台（kimi、无池）：pin 层不尝试，规则不扩大。
+	// 8) 单平台（cline、无池）：pin 层不尝试，规则不扩大。
 	repo = &compositePoolTestRepo{accounts: newAccounts()}
 	svc, store = buildSvc(t, repo.accounts)
 	require.NoError(t, store.BindResponseAccount(poolCtx, groupID, responseID, 38002, time.Hour))
 	singleCtx := context.Background()
-	selection, decision, err = svc.selectAccountWithScheduler(singleCtx, &groupID, responseID, "", model, nil, OpenAIUpstreamTransportAny, "", "", false, PlatformKimi, false, true)
+	selection, decision, err = svc.selectAccountWithScheduler(singleCtx, &groupID, responseID, "", model, nil, OpenAIUpstreamTransportAny, "", "", false, PlatformCline, false, true)
 	require.NoError(t, err)
 	require.NotNil(t, selection)
-	require.False(t, decision.StickyPreviousHit, "单平台 kimi 不得启用 OpenAI previous_response pin")
+	require.False(t, decision.StickyPreviousHit, "单平台 cline 不得启用 OpenAI previous_response pin")
 	bound, err = store.GetResponseAccount(poolCtx, groupID, responseID)
 	require.NoError(t, err)
 	require.EqualValues(t, 38002, bound)
@@ -965,12 +964,12 @@ func TestOpenAICompositePool_PreviousResponseIDCNAndOpenCodePoolOwners(t *testin
 	require.NoError(t, err)
 	require.EqualValues(t, 38004, bound, "OAuth 绑定保留，不删除")
 
-	// 10) Grok APIKey 有效 owner（HTTP 绑定）：与 CN/OpenCode 同权命中。
+	// 10) Grok APIKey 有效 owner（HTTP 绑定）：与 Command Code/OpenCode 同权命中。
 	// IsMultiProtocolAPIKeyProvider 不含 grok，兼容族判定必须用 IsOpenAICompatible。
 	grokAccount := compositePoolTestAccount(38005, PlatformGrok, groupID, 0, map[string]any{"my-model": "grok-chat"})
 	repo = &compositePoolTestRepo{accounts: append(newAccounts(), grokAccount)}
 	svc, store = buildSvc(t, repo.accounts)
-	grokPoolCtx := WithCompositeCandidatePlatforms(context.Background(), []string{PlatformDeepseek, PlatformGrok})
+	grokPoolCtx := WithCompositeCandidatePlatforms(context.Background(), []string{PlatformCommandCode, PlatformGrok})
 	require.NoError(t, store.BindResponseAccount(grokPoolCtx, groupID, responseID, 38005, time.Hour))
 	selection, decision, err = svc.SelectAccountWithScheduler(grokPoolCtx, &groupID, responseID, "", model, nil, OpenAIUpstreamTransportAny, false)
 	require.NoError(t, err)
@@ -981,7 +980,7 @@ func TestOpenAICompositePool_PreviousResponseIDCNAndOpenCodePoolOwners(t *testin
 	require.NoError(t, err)
 	require.EqualValues(t, 38005, bound, "grok 命中后原 key 续接")
 
-	// 11) Grok 池外（本次池仅 deepseek）：无 hit，绑定保留——不得仅因非 OpenAI 被删。
+	// 11) Grok 池外（本次池仅 command_code）：无 hit，绑定保留——不得仅因非 OpenAI 被删。
 	repo = &compositePoolTestRepo{accounts: append(newAccounts(), grokAccount)}
 	svc, store = buildSvc(t, repo.accounts)
 	require.NoError(t, store.BindResponseAccount(grokPoolCtx, groupID, responseID, 38005, time.Hour))
@@ -996,9 +995,9 @@ func TestOpenAICompositePool_PreviousResponseIDCNAndOpenCodePoolOwners(t *testin
 
 // ---- legacy 调度（高级调度器关闭）+ active pool 的 previous_response_id 归属 ----
 //
-// 与 TestOpenAICompositePool_PreviousResponseIDCNAndOpenCodePoolOwners 对偶：
+// 与 TestOpenAICompositePool_PreviousResponseIDCompatiblePoolOwners 对偶：
 // legacy 分支原本完全忽略 prevID，现仅对「active pool + 非空 prevID」复用同一
-// pin 选择与复检 helper；非池 legacy 行为不变。覆盖 CN/OpenCode/grok valid pin
+// pin 选择与复检 helper；非池 legacy 行为不变。覆盖 Command Code/OpenCode/grok valid pin
 // （含适用 capability）、pin 缺失、池外、excluded、owner 不可用。
 
 func TestOpenAICompositePool_LegacySchedulerPoolPreviousResponseIDOwners(t *testing.T) {
@@ -1011,9 +1010,9 @@ func TestOpenAICompositePool_LegacySchedulerPoolPreviousResponseIDOwners(t *test
 
 	newAccounts := func() []Account {
 		return []Account{
-			compositePoolTestAccount(39001, PlatformDeepseek, groupID, 0, map[string]any{"my-model": "deepseek-chat"}),
-			compositePoolTestAccount(39002, PlatformKimi, groupID, 0, map[string]any{"my-model": "kimi-chat"}),
-			compositePoolTestAccount(39003, PlatformOpenCodeGo, groupID, 0, map[string]any{"my-model": "oc-chat"}),
+			compositePoolTestAccount(39001, PlatformCommandCode, groupID, 0, map[string]any{"my-model": "openai/gpt-4.1-mini"}),
+			compositePoolTestAccount(39002, PlatformCline, groupID, 0, map[string]any{"my-model": "anthropic/claude-sonnet-4-6"}),
+			compositePoolTestAccount(39003, PlatformOpenCodeGo, groupID, 0, map[string]any{"my-model": "gpt-5.6-luna"}),
 		}
 	}
 	// legacy：不注入 advanced 设置（默认关闭）。
@@ -1025,9 +1024,9 @@ func TestOpenAICompositePool_LegacySchedulerPoolPreviousResponseIDOwners(t *test
 		require.NotNil(t, store)
 		return svc, store
 	}
-	poolCtx := WithCompositeCandidatePlatforms(context.Background(), []string{PlatformDeepseek, PlatformKimi, PlatformOpenCodeGo})
+	poolCtx := WithCompositeCandidatePlatforms(context.Background(), []string{PlatformCommandCode, PlatformCline, PlatformOpenCodeGo})
 
-	// 1) CN valid pin（含适用 capability=Responses）：legacy 命中并原 key 续接。
+	// 1) Command Code valid pin（含适用 capability=Responses）：legacy 命中并原 key 续接。
 	repo := &compositePoolTestRepo{accounts: newAccounts()}
 	svc, store := buildSvc(t, repo.accounts)
 	require.NoError(t, store.BindResponseAccount(poolCtx, groupID, responseID, 39001, time.Hour))
@@ -1036,7 +1035,7 @@ func TestOpenAICompositePool_LegacySchedulerPoolPreviousResponseIDOwners(t *test
 	require.NoError(t, err)
 	require.NotNil(t, selection)
 	require.EqualValues(t, 39001, selection.Account.ID)
-	require.True(t, decision.StickyPreviousHit, "legacy+pool 的 CN 有效 owner 应命中 pin")
+	require.True(t, decision.StickyPreviousHit, "legacy+pool 的 Command Code 有效 owner 应命中 pin")
 	bound, err := store.GetResponseAccount(poolCtx, groupID, responseID)
 	require.NoError(t, err)
 	require.EqualValues(t, 39001, bound)
@@ -1055,7 +1054,7 @@ func TestOpenAICompositePool_LegacySchedulerPoolPreviousResponseIDOwners(t *test
 	grokAccount := compositePoolTestAccount(39004, PlatformGrok, groupID, 0, map[string]any{"my-model": "grok-chat"})
 	repo = &compositePoolTestRepo{accounts: append(newAccounts(), grokAccount)}
 	svc, store = buildSvc(t, repo.accounts)
-	grokPoolCtx := WithCompositeCandidatePlatforms(context.Background(), []string{PlatformDeepseek, PlatformGrok})
+	grokPoolCtx := WithCompositeCandidatePlatforms(context.Background(), []string{PlatformCommandCode, PlatformGrok})
 	require.NoError(t, store.BindResponseAccount(grokPoolCtx, groupID, responseID, 39004, time.Hour))
 	selection, decision, err = svc.SelectAccountWithScheduler(grokPoolCtx, &groupID, responseID, "", model, nil, OpenAIUpstreamTransportAny, false)
 	require.NoError(t, err)
@@ -1073,11 +1072,11 @@ func TestOpenAICompositePool_LegacySchedulerPoolPreviousResponseIDOwners(t *test
 	require.EqualValues(t, 39002, selection.Account.ID)
 	require.False(t, decision.StickyPreviousHit)
 
-	// 5) 池外：绑定指向 kimi 但本次池只有 deepseek——无 hit、绑定保留。
+	// 5) 池外：绑定指向 cline 但本次池只有 command_code——无 hit、绑定保留。
 	repo = &compositePoolTestRepo{accounts: newAccounts()}
 	svc, store = buildSvc(t, repo.accounts)
 	require.NoError(t, store.BindResponseAccount(poolCtx, groupID, responseID, 39002, time.Hour))
-	narrowCtx := WithCompositeCandidatePlatforms(context.Background(), []string{PlatformDeepseek})
+	narrowCtx := WithCompositeCandidatePlatforms(context.Background(), []string{PlatformCommandCode})
 	selection, decision, err = svc.SelectAccountWithScheduler(narrowCtx, &groupID, responseID, "", model, nil, OpenAIUpstreamTransportAny, false)
 	require.NoError(t, err)
 	require.NotNil(t, selection)
@@ -1116,7 +1115,7 @@ func TestOpenAICompositePool_LegacySchedulerPoolPreviousResponseIDOwners(t *test
 	require.EqualValues(t, 0, bound, "失效 owner 绑定按原策略删除")
 
 	// 8) 非池 legacy（无池 ctx）：pin 层不进入；platform=openai 的 legacy 在
-	//    CN-only repo 上本就无容量（原行为），CN 绑定不受影响。
+	//    仅包含其他兼容平台的 repo 上无容量，原绑定不受影响。
 	repo = &compositePoolTestRepo{accounts: newAccounts()}
 	svc, store = buildSvc(t, repo.accounts)
 	require.NoError(t, store.BindResponseAccount(poolCtx, groupID, responseID, 39001, time.Hour))

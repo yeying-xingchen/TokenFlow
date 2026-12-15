@@ -1470,6 +1470,47 @@ func (s *AccountRepoSuite) TestUpdateSessionWindow() {
 	s.Require().Equal("active", got.SessionWindowStatus)
 }
 
+func (s *AccountRepoSuite) TestUpdateSessionWindowWithUsage() {
+	account := mustCreateAccount(s.T(), s.client, &service.Account{
+		Name: "acc-sampled", Platform: service.PlatformAnthropic,
+		Extra: map[string]any{"unrelated": "keep", "passive_usage_7d_reset": 123},
+	})
+	cache := &schedulerCacheRecorder{}
+	s.repo.schedulerCache = cache
+	start := time.Now().UTC().Truncate(time.Second)
+	end := start.Add(5 * time.Hour)
+	patch := map[string]any{"session_window_utilization": 0.4, "passive_usage_7d_reset": nil}
+	s.Require().NoError(s.repo.UpdateSessionWindowWithUsage(s.ctx, account.ID, &start, &end, "allowed", patch))
+	s.Require().Len(cache.setAccounts, 1)
+	first := cache.setAccounts[0]
+	s.Require().Equal("keep", first.Extra["unrelated"])
+	s.Require().Contains(first.Extra, "passive_usage_7d_reset")
+	s.Require().Nil(first.Extra["passive_usage_7d_reset"])
+	s.Require().Equal(0.4, first.Extra["session_window_utilization"])
+	s.Require().Equal("allowed", first.SessionWindowStatus)
+	var count int
+	const countOutbox = "SELECT COUNT(*) FROM scheduler_outbox WHERE account_id = $1"
+	s.Require().NoError(scanSingleRow(s.ctx, s.repo.sql, countOutbox, []any{account.ID}, &count))
+	s.Require().Equal(1, count)
+	_, err := s.repo.sql.ExecContext(s.ctx, "DELETE FROM scheduler_outbox WHERE account_id = $1", account.ID)
+	s.Require().NoError(err)
+
+	// A later sample with unchanged bounds refreshes just the account snapshot.
+	patch = map[string]any{"session_window_utilization": 0.7}
+	s.Require().NoError(s.repo.UpdateSessionWindowWithUsage(s.ctx, account.ID, nil, nil, "allowed_warning", patch))
+	s.Require().Len(cache.setAccounts, 2)
+	second := cache.setAccounts[1]
+	s.Require().True(start.Equal(*second.SessionWindowStart))
+	s.Require().True(end.Equal(*second.SessionWindowEnd))
+	s.Require().Equal("allowed_warning", second.SessionWindowStatus)
+	s.Require().Equal(0.7, second.Extra["session_window_utilization"])
+	s.Require().NoError(scanSingleRow(s.ctx, s.repo.sql, countOutbox, []any{account.ID}, &count))
+	s.Require().Zero(count)
+	s.Require().Error(s.repo.UpdateSessionWindowWithUsage(s.ctx, account.ID, nil, nil, "allowed", map[string]any{"unrelated": 1}))
+	s.Require().ErrorIs(s.repo.UpdateSessionWindowWithUsage(s.ctx, -1, nil, nil, "allowed", patch), service.ErrAccountNotFound)
+	s.Require().Len(cache.setAccounts, 2)
+}
+
 // --- UpdateExtra ---
 
 func (s *AccountRepoSuite) TestUpdateExtra_MergesFields() {

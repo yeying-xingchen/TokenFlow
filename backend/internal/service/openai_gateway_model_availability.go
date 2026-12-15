@@ -26,6 +26,9 @@ func (s *OpenAIGatewayService) DiagnoseModelAvailabilityForPlatform(
 		return ModelAvailabilityDiagnosis{HasAccountsInPool: true, HasModelSupport: true}
 	}
 	requestedModel = strings.TrimSpace(requestedModel)
+	if !publicModelAllowed(platform, requestedModel, "") {
+		return ModelAvailabilityDiagnosis{HasAccountsInPool: true}
+	}
 	if requestedModel == "" {
 		return ModelAvailabilityDiagnosis{HasAccountsInPool: true, HasModelSupport: true}
 	}
@@ -84,6 +87,9 @@ func (s *OpenAIGatewayService) DiagnoseModelAvailabilityForPlatform(
 		// the pool-level hint must be omitted rather than inflated by a cooling peer.
 		hasUncooledCandidate := false
 		for i := range accounts {
+			if accounts[i].IsCNProvider() {
+				continue
+			}
 			diag.HasAccountsInPool = true
 			if isRetiredOpenAISubscriptionModel(&accounts[i], resolveOpenAIAccountUpstreamModelForRequest(&accounts[i], requestedModel, false)) {
 				diag.HasRetiredSubscriptionModel = true

@@ -135,11 +135,11 @@ describe('EditAccountModal 账号自动停调阈值覆盖（套餐平台）', ()
     checkMixedChannelRiskMock.mockReset().mockResolvedValue({ has_risk: false })
   })
 
-  it.each(['zhipu', 'minimax', 'opencode_go', 'command_code'])(
+  it.each(['opencode_go', 'command_code'])(
     '%s 账号显示阈值覆盖区块并能提交 account_scheduling_threshold',
     async (platform) => {
       const account = buildAccount(platform, {
-        account_mode: platform === 'zhipu' ? 'coding' : 'payg'
+        account_mode: platform === 'opencode_go' ? 'go' : 'payg'
       })
       updateAccountMock.mockResolvedValue(account)
       const wrapper = mountModal(account)
@@ -166,8 +166,8 @@ describe('EditAccountModal 账号自动停调阈值覆盖（套餐平台）', ()
   })
 
   it('关闭覆盖后把 account_scheduling_threshold 置空（回退系统阈值）', async () => {
-    const account = buildAccount('zhipu', {
-      account_mode: 'coding',
+    const account = buildAccount('command_code', {
+      account_mode: 'payg',
       account_scheduling_threshold: 50
     })
     updateAccountMock.mockResolvedValue(account)

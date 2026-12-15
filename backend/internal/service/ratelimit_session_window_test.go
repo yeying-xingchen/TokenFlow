@@ -183,6 +183,48 @@ func newRateLimitServiceForTest(repo AccountRepository) *RateLimitService {
 	return &RateLimitService{accountRepo: repo}
 }
 
+type recordingWindowSampleRepo struct {
+	sessionWindowMockRepo
+	combined []swCall
+	sample   map[string]any
+}
+
+func (r *recordingWindowSampleRepo) UpdateSessionWindowWithUsage(_ context.Context, id int64, start, end *time.Time, status string, sample map[string]any) error {
+	r.combined = append(r.combined, swCall{ID: id, Start: start, End: end, Status: status})
+	r.sample = sample
+	return nil
+}
+
+func TestUpdateSessionWindow_CombinesRolloverAndSample(t *testing.T) {
+	repo := &recordingWindowSampleRepo{}
+	svc := newRateLimitServiceForTest(repo)
+	now := time.Now()
+	account := &Account{ID: 41, Extra: map[string]any{"passive_usage_7d_reset": now.Add(time.Hour).Unix()}}
+	headers := http.Header{}
+	headers.Set("anthropic-ratelimit-unified-5h-status", "allowed")
+	headers.Set("anthropic-ratelimit-unified-5h-utilization", "0.25")
+	headers.Set("anthropic-ratelimit-unified-7d-utilization", "NaN")
+	svc.UpdateSessionWindow(context.Background(), account, headers)
+	if len(repo.combined) != 1 || len(repo.updateExtraCalls)+len(repo.sessionWindowCalls) != 0 {
+		t.Fatalf("expected a single combined update, got %+v", repo)
+	}
+	call := repo.combined[0]
+	if call.ID != account.ID || call.Status != "allowed" || call.Start == nil || call.End == nil || call.End.Sub(*call.Start) != 5*time.Hour {
+		t.Fatalf("missing window bounds/status: %+v", call)
+	}
+	if repo.sample["session_window_utilization"] != 0.25 || repo.sample["passive_usage_sampled_at"] == nil {
+		t.Fatalf("lost fresh sample: %+v", repo.sample)
+	}
+	for _, key := range []string{"passive_usage_7d_reset", "passive_usage_7d_utilization"} {
+		if _, ok := repo.sample[key]; ok {
+			t.Fatalf("overwrote unexpired weekly sample: %+v", repo.sample)
+		}
+	}
+	if value, ok := repo.sample["passive_usage_7d_oi_utilization"]; !ok || value != nil {
+		t.Fatalf("missing expired weekly clear: %+v", repo.sample)
+	}
+}
+
 func TestUpdateSessionWindow_UsesResetHeader(t *testing.T) {
 	// The reset header provides the real window end as a Unix timestamp.
 	// UpdateSessionWindow should use it instead of the hour-truncated prediction.

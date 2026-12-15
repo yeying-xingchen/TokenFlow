@@ -217,13 +217,13 @@ describe('BulkEditAccountModal', () => {
     expect(wrapper.findAll('[data-testid="grok-base-url-preset"]').length).toBe(0)
   })
 
-  it.each(['kimi', 'zhipu', 'deepseek', 'minimax'])('全部目标为 %s API Key 时展示请求头覆写', (platform) => {
+  it.each(['kimi', 'zhipu', 'deepseek', 'minimax'])('已下线的 %s API Key 不展示请求头覆写', (platform) => {
     const wrapper = mountModal({
       selectedPlatforms: [platform],
       selectedTypes: ['apikey']
     })
 
-    expect(wrapper.find('#bulk-edit-header-override-enabled').exists()).toBe(true)
+    expect(wrapper.find('#bulk-edit-header-override-enabled').exists()).toBe(false)
   })
 
   it.each(['kimi', 'zhipu', 'deepseek', 'minimax'])('目标为 %s OAuth 时不展示请求头覆写', (platform) => {
@@ -593,15 +593,15 @@ describe('BulkEditAccountModal', () => {
     })
   })
 
-  it('persists Seedance in a two-capability bulk update', async () => {
+  it('does not offer Seedance for bulk updates', async () => {
     const wrapper = mountModal({ selectedPlatforms: ['openai'], selectedTypes: ['apikey'] })
     await wrapper.get('#bulk-edit-openai-endpoint-capabilities-enabled').setValue(true)
     await wrapper.get('[data-testid="bulk-edit-openai-endpoint-capability-embeddings"]').setValue(false)
-    await wrapper.get('[data-testid="bulk-edit-openai-endpoint-capability-seedance"]').setValue(true)
+    expect(wrapper.find('[data-testid="bulk-edit-openai-endpoint-capability-seedance"]').exists()).toBe(false)
     await wrapper.get('#bulk-edit-account-form').trigger('submit.prevent')
     await flushPromises()
     expect(adminAPI.accounts.bulkUpdate).toHaveBeenCalledWith([1, 2], {
-      credentials: { openai_capabilities: ['chat_completions', 'seedance'] }
+      credentials: { openai_capabilities: ['chat_completions'] }
     })
   })
 
@@ -944,10 +944,14 @@ describe('BulkEditAccountModal', () => {
     wrapper.findComponent({ name: 'ModelWhitelistSelector' }).vm.$emit('update:modelValue', ['qwen3.8-max'])
     await wrapper.get('#bulk-edit-account-form').trigger('submit.prevent')
     await flushPromises()
+    expect(adminAPI.accounts.bulkUpdate).not.toHaveBeenCalled()
+    wrapper.findComponent({ name: 'ModelWhitelistSelector' }).vm.$emit('update:modelValue', ['gpt-5.4'])
+    await wrapper.get('#bulk-edit-account-form').trigger('submit.prevent')
+    await flushPromises()
 
     expect(adminAPI.accounts.bulkUpdate).toHaveBeenCalledWith([1, 2], {
       extra: { openai_passthrough: true, openai_passthrough_model_filter: true },
-      credentials: { model_mapping: { 'qwen3.8-max': 'qwen3.8-max' } }
+      credentials: { model_mapping: { 'gpt-5.4': 'gpt-5.4' } }
     })
   })
 
@@ -976,13 +980,13 @@ describe('BulkEditAccountModal', () => {
     await wrapper.get('#bulk-edit-openai-passthrough-enabled').setValue(true)
     await wrapper.get('#bulk-edit-openai-passthrough-toggle').trigger('click')
     await wrapper.get('#bulk-edit-model-restriction-enabled').setValue(true)
-    wrapper.findComponent(ModelWhitelistSelector).vm.$emit('update:modelValue', ['qwen3.8-max'])
+    wrapper.findComponent(ModelWhitelistSelector).vm.$emit('update:modelValue', ['gpt-5.4'])
     await wrapper.get('#bulk-edit-account-form').trigger('submit.prevent')
     await flushPromises()
 
     expect(adminAPI.accounts.bulkUpdate).toHaveBeenCalledWith([1, 2], {
       extra: { openai_passthrough: true },
-      credentials: { model_mapping: { 'qwen3.8-max': 'qwen3.8-max' } }
+      credentials: { model_mapping: { 'gpt-5.4': 'gpt-5.4' } }
     })
     expect(wrapper.text()).not.toContain('admin.accounts.openai.modelRestrictionDisabledByPassthrough')
   })

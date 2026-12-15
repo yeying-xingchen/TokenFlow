@@ -1165,6 +1165,7 @@ export default {
         emptySelectionError: 'The model allowlist is enabled; select or add at least one model entry',
         errors: {
           empty: 'Please enter a model entry',
+          retired: 'This model has been retired. Choose another model.',
           duplicate: 'This entry already exists'
         }
       },
@@ -1200,7 +1201,7 @@ export default {
         targetPlatform: 'Target Platform',
         candidatePlatforms: 'Candidate Platforms',
         upstreamModel: 'Upstream Model',
-        upstreamModelHint: 'Leave empty to pass the original requested model through: under prefix match each matched model forwards verbatim (e.g. deepseek-v4-flash and deepseek-v4-pro each forwarded as-is); set a value to forward every matched request to that fixed model.',
+        upstreamModelHint: 'Leave empty to pass the original requested model through: under prefix match each matched model forwards verbatim (e.g. gpt-5.4 and gpt-5.4-mini each forwarded as-is); set a value to forward every matched request to that fixed model.',
         notes: 'Notes',
         enabled: 'Enabled',
         preview: 'Preview',
@@ -1266,6 +1267,21 @@ export default {
         targetModel: 'Target Model',
         targetModelPlaceholder: 'e.g., gpt-5.4',
         removeExactMapping: 'Remove Exact Mapping'
+      },
+      codexTicket: {
+        title: 'Codex Ticket Settings',
+        description: 'Manage ticket preferences for OpenAI groups',
+        toggle: 'Enable Codex tickets',
+        toggleFor: 'Enable Codex tickets for {name}',
+        hint: 'This setting is saved per group. This version does not collect or reuse session tickets or change request forwarding.',
+        label: 'Ticket setting on',
+        enabled: 'On',
+        disabled: 'Off',
+        inactive: 'Inactive group',
+        empty: 'No OpenAI groups yet',
+        noMatches: 'No matching groups',
+        saved: 'Saved ticket settings for {name}',
+        unsupported: 'The server did not return ticket settings. Check the backend version.'
       },
       openaiLive: {
         title: 'OpenAI Live',

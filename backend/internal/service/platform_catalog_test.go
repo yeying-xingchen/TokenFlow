@@ -81,10 +81,11 @@ func TestBuildPlatformCatalogJSONShape(t *testing.T) {
 	require.Nil(t, anthropic.MultiProtocol)
 	require.NotContains(t, string(raw), `"multi_protocol":null`)
 
-	deepseek := byID[PlatformDeepseek].MultiProtocol
-	require.NotNil(t, deepseek)
-	require.Equal(t, "by_inbound", deepseek.Routing)
-	require.Equal(t, "/responses", deepseek.ResponsesPath)
+	for _, id := range []string{PlatformKimi, PlatformZhipu, PlatformDeepseek, PlatformMiniMax} {
+		require.NotContains(t, byID, id)
+		require.Nil(t, LookupProviderProfile(id))
+	}
+	require.Equal(t, "by_inbound", byID[PlatformOllamaCloud].MultiProtocol.Routing)
 
 	openCode := byID[PlatformOpenCodeGo].MultiProtocol
 	require.NotNil(t, openCode)

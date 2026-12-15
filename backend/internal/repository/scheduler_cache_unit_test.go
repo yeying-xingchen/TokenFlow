@@ -1246,7 +1246,7 @@ func TestBuildSchedulerMetadataAccount_KeepsOpenAIPassthroughModelFilter(t *test
 		Platform: service.PlatformOpenAI,
 		Type:     service.AccountTypeAPIKey,
 		Credentials: map[string]any{
-			"model_mapping": map[string]any{"qwen3.8-max": "qwen3.8-max"},
+			"model_mapping": map[string]any{"gemini-2.5-pro": "gemini-2.5-pro", "qwen3.8-max": "qwen3.8-max"},
 			"api_key":       "drop-me",
 		},
 		Extra: map[string]any{"openai_passthrough": true, "openai_passthrough_model_filter": true},
@@ -1261,7 +1261,8 @@ func TestBuildSchedulerMetadataAccount_KeepsOpenAIPassthroughModelFilter(t *test
 	require.Equal(t, true, restored.Extra["openai_passthrough_model_filter"])
 	require.True(t, restored.IsOpenAIPassthroughModelFilterEnabled())
 	require.False(t, restored.IsModelSupported("gpt-6.1-sol"))
-	require.True(t, restored.IsModelSupported("qwen3.8-max"))
+	require.True(t, restored.IsModelSupported("gemini-2.5-pro"))
+	require.False(t, restored.IsModelSupported("qwen3.8-max"), "旧白名单不能让已下线模型重新参与调度")
 }
 
 // 调度投影必须保留账号的 RPM 配置。

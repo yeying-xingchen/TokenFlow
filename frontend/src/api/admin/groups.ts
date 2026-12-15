@@ -4,6 +4,7 @@
  */
 
 import { apiClient } from '../client'
+import { isRetiredPlatform } from '@/constants/retiredModels'
 import type {
   AdminGroup,
   GroupPlatform,
@@ -63,7 +64,7 @@ export async function getAll(platform?: GroupPlatform): Promise<AdminGroup[]> {
   const { data } = await apiClient.get<AdminGroup[]>('/admin/groups/all', {
     params: platform ? { platform } : undefined
   })
-  return data
+  return (data ?? []).filter(group => !isRetiredPlatform(group.platform))
 }
 
 /**

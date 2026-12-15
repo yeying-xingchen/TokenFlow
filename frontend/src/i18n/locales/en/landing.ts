@@ -14,9 +14,18 @@ export default {
     login: 'Login',
     getStarted: 'Get Started',
     goToDashboard: 'Go to Dashboard',
-    // User-focused value proposition
-    heroSubtitle: 'One Key, All AI Models',
-    heroDescription: 'No need to manage multiple subscriptions. Access Claude, GPT, Gemini and more with a single API key',
+    overview: 'Home',
+    capabilities: 'Features',
+    usage: 'Check usage',
+    guide: 'API guide',
+    quickstart: 'Quickstart',
+    heroSubtitle: 'One API for multiple AI models',
+    heroDescription: 'Connect to OpenAI, Claude, Gemini and more. Manage API keys, usage and costs in one place.',
+    compatible: 'Model families',
+    example: 'API example',
+    exampleHint: 'Create a key in the dashboard and set OPENAI_API_KEY in your environment. Replace the example model with one available to your group.',
+    createKey: 'Create API key',
+    copyExample: 'Copy example',
     tags: {
       subscriptionToApi: 'Subscription to API',
       stickySession: 'Session Persistence',
@@ -50,12 +59,12 @@ export default {
       subtitle: 'Three simple steps to stress-free AI access'
     },
     features: {
-      unifiedGateway: 'One-Click Access',
-      unifiedGatewayDesc: 'Get a single API key to call all connected AI models. No separate applications needed.',
-      multiAccount: 'Always Reliable',
-      multiAccountDesc: 'Smart routing across multiple upstream accounts with automatic failover. Say goodbye to errors.',
-      balanceQuota: 'Pay What You Use',
-      balanceQuotaDesc: 'Usage-based billing with quota limits. Full visibility into team consumption.'
+      unifiedGateway: 'Unified access',
+      unifiedGatewayDesc: 'Use one API key for the models in your group. Keep your existing SDKs and tools.',
+      multiAccount: 'Smart routing',
+      multiAccountDesc: 'Balance requests across upstream accounts and switch automatically when one hits its rate limit.',
+      balanceQuota: 'Usage and quotas',
+      balanceQuotaDesc: 'Review token usage and costs by model, and set individual limits for each API key.'
     },
     // Comparison section
     comparison: {
@@ -116,6 +125,8 @@ export default {
 
   // Key Usage Query Page
   keyUsage: {
+    showKey: 'Show key',
+    hideKey: 'Hide key',
     title: 'API Key Usage',
     subtitle: 'Enter your API Key to view real-time spending and usage status',
     placeholder: 'sk-ant-mirror-xxxxxxxxxxxx',
@@ -192,8 +203,8 @@ export default {
 
   // Setup Wizard
   setup: {
-    title: 'Sub2API Setup',
-    description: 'Configure your Sub2API instance',
+    title: 'TokenFlow Setup',
+    description: 'Configure your TokenFlow instance',
     database: {
       title: 'Database Configuration',
       description: 'Connect to your PostgreSQL database',

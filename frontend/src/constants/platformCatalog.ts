@@ -1,3 +1,4 @@
+import { isRetiredPlatform } from './retiredModels'
 import { shallowRef } from 'vue'
 import builtinCatalog from './platformCatalog.builtin.json'
 
@@ -54,13 +55,19 @@ export interface PlatformCatalog {
   composite_precedence: string[]
 }
 
-export const BUILTIN_PLATFORM_CATALOG: PlatformCatalog = builtinCatalog as PlatformCatalog
+function activeCatalog(catalog: PlatformCatalog): PlatformCatalog {
+  const platforms = catalog.platforms.filter(spec => !spec.cn_provider && !isRetiredPlatform(spec.id))
+  const ids = new Set(platforms.map(spec => spec.id))
+  return { platforms, composite_precedence: catalog.composite_precedence.filter(id => ids.has(id)) }
+}
+
+export const BUILTIN_PLATFORM_CATALOG = activeCatalog(builtinCatalog as PlatformCatalog)
 
 const catalogState = shallowRef<PlatformCatalog>(BUILTIN_PLATFORM_CATALOG)
 
 /** 替换当前清单（测试用于模拟新登记的平台）。 */
 export function setPlatformCatalog(catalog: PlatformCatalog): void {
-  catalogState.value = catalog
+  catalogState.value = activeCatalog(catalog)
 }
 
 /** 恢复内置清单（测试用）。 */
@@ -98,9 +105,12 @@ export function supportsPricingModelSync(platform: string | null | undefined): b
   return !!getPlatformSpec(platform?.trim().toLowerCase())?.litellm_provider?.trim()
 }
 
+// Preserve recognizable names on historical records without registering route targets.
+const legacyPlatformNames: Record<string, string> = { kimi: 'Kimi', zhipu: 'Zhipu GLM', deepseek: 'DeepSeek', minimax: 'MiniMax' }
+
 /** 平台展示名；未登记的值原样返回。 */
 export function platformDisplayName(platform: string | null | undefined): string {
-  return getPlatformSpec(platform)?.display_name ?? platform ?? ''
+  return getPlatformSpec(platform)?.display_name ?? legacyPlatformNames[platform ?? ''] ?? platform ?? ''
 }
 
 export function compositePrecedencePlatformIds(): string[] {

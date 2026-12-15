@@ -253,18 +253,18 @@ func poolCountTokensBody() string {
 	return `{"model":"my-model","messages":[{"role":"user","content":"hello"}]}`
 }
 
-// poolKimiAccount 纯 OpenAI 族（CC 协议）kimi 账号：池选中后委派 ForwardAsAnthropic。
-func poolKimiAccount(id int64, groupID int64, priority int) *service.Account {
+// poolOllamaChatAccount 固定 CC 协议的 Ollama Cloud 账号：池选中后委派 ForwardAsAnthropic。
+func poolOllamaChatAccount(id int64, groupID int64, priority int) *service.Account {
 	return &service.Account{
-		ID: id, Name: fmt.Sprintf("kimi-%d", id), Platform: service.PlatformKimi,
+		ID: id, Name: fmt.Sprintf("ollama-chat-%d", id), Platform: service.PlatformOllamaCloud,
 		Type: service.AccountTypeAPIKey, Status: service.StatusActive, Schedulable: true,
 		Concurrency: 1, Priority: priority,
 		AccountGroups: []service.AccountGroup{{AccountID: id, GroupID: groupID}},
 		Credentials: map[string]any{
-			"api_key":       "kimi-key",
-			"base_url":      "https://kimi.example/v1",
+			"api_key":       "ollama-key",
+			"base_url":      "https://ollama.example/v1",
 			"api_protocol":  service.APIProtocolChatCompletions,
-			"model_mapping": map[string]any{"my-model": "kimi-k3"},
+			"model_mapping": map[string]any{"my-model": "gpt-oss:120b"},
 		},
 	}
 }
@@ -284,11 +284,11 @@ func poolAnthropicAccount(id int64, groupID int64, priority int) *service.Accoun
 	}
 }
 
-// poolAdaptiveKimiAccount 多协议 adaptive kimi 账号（Anthropic 协议 base 可解析）：
+// poolAdaptiveOllamaAccount 多协议 adaptive Ollama Cloud 账号（Anthropic 协议 base 可解析）：
 // 走既有 generic Forward（service 层协议化 base）。
-func poolAdaptiveKimiAccount(id int64, groupID int64, priority int) *service.Account {
+func poolAdaptiveOllamaAccount(id int64, groupID int64, priority int) *service.Account {
 	return &service.Account{
-		ID: id, Name: fmt.Sprintf("kimi-adaptive-%d", id), Platform: service.PlatformKimi,
+		ID: id, Name: fmt.Sprintf("ollama-adaptive-%d", id), Platform: service.PlatformOllamaCloud,
 		Type: service.AccountTypeAPIKey, Status: service.StatusActive, Schedulable: true,
 		Concurrency: 1, Priority: priority,
 		AccountGroups: []service.AccountGroup{{AccountID: id, GroupID: groupID}},
@@ -296,21 +296,32 @@ func poolAdaptiveKimiAccount(id int64, groupID int64, priority int) *service.Acc
 			"api_key":       "adaptive-key",
 			"api_protocol":  service.APIProtocolAdaptive,
 			"api_base_urls": map[string]any{"anthropic": "https://adaptive.example"},
-			"model_mapping": map[string]any{"my-model": "claude-sonnet-4-5"},
+			"model_mapping": map[string]any{"my-model": "gpt-oss:20b"},
 		},
 	}
+}
+
+// Legacy names are retained as compatibility fixtures for the generic pool
+// tests. The former domestic-provider fixtures now model the supported
+// Ollama Cloud gateway instead of re-enabling retired platforms.
+func poolKimiAccount(id int64, groupID int64, priority int) *service.Account {
+	return poolOllamaChatAccount(id, groupID, priority)
+}
+
+func poolAdaptiveKimiAccount(id int64, groupID int64, priority int) *service.Account {
+	return poolAdaptiveOllamaAccount(id, groupID, priority)
 }
 
 // 池选中纯 OpenAI 族账号：委派 OpenAIGatewayService.ForwardAsAnthropic 转发（假上游
 // 收到 Chat Completions 请求），响应以 Anthropic Messages 格式写回，usage 适配进
 // 既有 RecordUsage 流（token 计数与模型映射链不丢）。
 func TestCompositePoolMessagesDelegatesPureOpenAIFamilyAccount(t *testing.T) {
-	h := newCompositePoolMessagesHarness(t, []*service.Account{poolKimiAccount(41101, 41011, 0)})
+	h := newCompositePoolMessagesHarness(t, []*service.Account{poolOllamaChatAccount(41101, 41011, 0)})
 	h.openAIUpstream.respond = func(compositePoolUpstreamCall, int) *http.Response {
-		return chatCompletionsOKResponse("kimi-k3", 11, 7)
+		return chatCompletionsOKResponse("gpt-oss:120b", 11, 7)
 	}
 
-	c, rec := h.newRequest(t, "/v1/messages", poolMessagesBody(), service.PlatformAnthropic, service.PlatformKimi)
+	c, rec := h.newRequest(t, "/v1/messages", poolMessagesBody(), service.PlatformAnthropic, service.PlatformOllamaCloud)
 	h.handler.Messages(c)
 
 	require.Equal(t, http.StatusOK, rec.Code)
@@ -323,10 +334,10 @@ func TestCompositePoolMessagesDelegatesPureOpenAIFamilyAccount(t *testing.T) {
 	calls := h.openAIUpstream.snapshot()
 	require.Len(t, calls, 1)
 	require.True(t, strings.HasSuffix(calls[0].Path, "/chat/completions"), "upstream path=%s", calls[0].Path)
-	require.Contains(t, string(calls[0].Body), `"model":"kimi-k3"`, "账号级 model_mapping 必须生效")
-	require.Contains(t, calls[0].Authorization, "kimi-key")
+	require.Contains(t, string(calls[0].Body), `"model":"gpt-oss:120b"`, "账号级 model_mapping 必须生效")
+	require.Contains(t, calls[0].Authorization, "ollama-key")
 
-	// 选中账号 ops 记录为 kimi 账号。
+	// 选中账号 ops 记录为 Ollama Cloud 账号。
 	selected, ok := c.Get(opsAccountIDKey)
 	require.True(t, ok)
 	require.EqualValues(t, 41101, selected)
@@ -339,18 +350,18 @@ func TestCompositePoolMessagesDelegatesPureOpenAIFamilyAccount(t *testing.T) {
 	require.EqualValues(t, 41101, logs[0].AccountID)
 	require.Equal(t, "my-model", logs[0].Model, "公开请求模型作为计费/展示模型记录")
 	require.NotNil(t, logs[0].UpstreamModel)
-	require.Equal(t, "kimi-k3", *logs[0].UpstreamModel)
+	require.Equal(t, "gpt-oss:120b", *logs[0].UpstreamModel)
 }
 
 // 池选中多协议账号（adaptive，Anthropic 协议 base 可解析）：走既有 generic Forward
 // （假上游收到 {base}/v1/messages 请求），不委派 OpenAI 链。
 func TestCompositePoolMessagesMultiProtocolAccountUsesGenericForward(t *testing.T) {
-	h := newCompositePoolMessagesHarness(t, []*service.Account{poolAdaptiveKimiAccount(41201, 41011, 0)})
+	h := newCompositePoolMessagesHarness(t, []*service.Account{poolAdaptiveOllamaAccount(41201, 41011, 0)})
 	h.gwUpstream.respond = func(compositePoolUpstreamCall, int) *http.Response {
 		return anthropicMessagesOKResponse()
 	}
 
-	c, rec := h.newRequest(t, "/v1/messages", poolMessagesBody(), service.PlatformAnthropic, service.PlatformKimi)
+	c, rec := h.newRequest(t, "/v1/messages", poolMessagesBody(), service.PlatformAnthropic, service.PlatformOllamaCloud)
 	h.handler.Messages(c)
 
 	require.Equal(t, http.StatusOK, rec.Code)
@@ -377,15 +388,15 @@ func TestCompositePoolMessagesMultiProtocolAccountUsesGenericForward(t *testing.
 // 原生账号的 generic Forward 完成请求。
 func TestCompositePoolMessagesDelegationFailoverSwitchesAccount(t *testing.T) {
 	h := newCompositePoolMessagesHarness(t, []*service.Account{
-		poolKimiAccount(41301, 41011, 0),
+		poolOllamaChatAccount(41301, 41011, 0),
 		poolAnthropicAccount(41302, 41011, 5),
 	})
 	h.gwUpstream.respond = func(compositePoolUpstreamCall, int) *http.Response {
 		return anthropicMessagesOKResponse()
 	}
-	// kimi 假上游默认回 500（respond 为 nil 时的兜底响应即 500）。
+	// Ollama Cloud 假上游默认回 500（respond 为 nil 时的兜底响应即 500）。
 
-	c, rec := h.newRequest(t, "/v1/messages", poolMessagesBody(), service.PlatformAnthropic, service.PlatformKimi)
+	c, rec := h.newRequest(t, "/v1/messages", poolMessagesBody(), service.PlatformAnthropic, service.PlatformOllamaCloud)
 	h.handler.Messages(c)
 
 	require.Equal(t, http.StatusOK, rec.Code)
@@ -409,9 +420,9 @@ func TestCompositePoolMessagesDelegationFailoverSwitchesAccount(t *testing.T) {
 // count_tokens 池请求选中纯 OpenAI 族账号：跳过该账号重选（排除集），而不是对
 // /v1/messages/count_tokens 报 500。池内无可计数账号时按无可用账号终止。
 func TestCompositePoolCountTokensSkipsUncountableOpenAIAccount(t *testing.T) {
-	h := newCompositePoolMessagesHarness(t, []*service.Account{poolKimiAccount(41401, 41011, 0)})
+	h := newCompositePoolMessagesHarness(t, []*service.Account{poolOllamaChatAccount(41401, 41011, 0)})
 
-	c, rec := h.newRequest(t, "/v1/messages/count_tokens", poolCountTokensBody(), service.PlatformAnthropic, service.PlatformKimi)
+	c, rec := h.newRequest(t, "/v1/messages/count_tokens", poolCountTokensBody(), service.PlatformAnthropic, service.PlatformOllamaCloud)
 	h.handler.CountTokens(c)
 
 	require.NotEqual(t, http.StatusOK, rec.Code, "纯 OpenAI 族账号被跳过后按无可用账号终止")
@@ -419,12 +430,12 @@ func TestCompositePoolCountTokensSkipsUncountableOpenAIAccount(t *testing.T) {
 	require.Empty(t, h.openAIUpstream.snapshot())
 }
 
-// count_tokens 池请求选中 adaptive 多协议账号（国产厂商 / Ollama Cloud）：其 Anthropic
+// count_tokens 池请求选中 adaptive 多协议账号（Ollama Cloud）：其 Anthropic
 // 兼容层无 count_tokens 端点，与 OpenAI 族链同口径本地估算，不转发上游。
 func TestCompositePoolCountTokensMultiProtocolAccountEstimatesLocally(t *testing.T) {
-	h := newCompositePoolMessagesHarness(t, []*service.Account{poolAdaptiveKimiAccount(41451, 41011, 0)})
+	h := newCompositePoolMessagesHarness(t, []*service.Account{poolAdaptiveOllamaAccount(41451, 41011, 0)})
 
-	c, rec := h.newRequest(t, "/v1/messages/count_tokens", poolCountTokensBody(), service.PlatformAnthropic, service.PlatformKimi)
+	c, rec := h.newRequest(t, "/v1/messages/count_tokens", poolCountTokensBody(), service.PlatformAnthropic, service.PlatformOllamaCloud)
 	h.handler.CountTokens(c)
 
 	require.Equal(t, http.StatusOK, rec.Code)
@@ -436,14 +447,14 @@ func TestCompositePoolCountTokensMultiProtocolAccountEstimatesLocally(t *testing
 // count_tokens 池请求跳过纯 OpenAI 族账号后改选可计数的 anthropic 账号并成功转发。
 func TestCompositePoolCountTokensSkipsThenForwardsCountableAccount(t *testing.T) {
 	h := newCompositePoolMessagesHarness(t, []*service.Account{
-		poolKimiAccount(41501, 41011, 0),
+		poolOllamaChatAccount(41501, 41011, 0),
 		poolAnthropicAccount(41502, 41011, 5),
 	})
 	h.gwUpstream.respond = func(compositePoolUpstreamCall, int) *http.Response {
 		return countTokensOKResponse()
 	}
 
-	c, rec := h.newRequest(t, "/v1/messages/count_tokens", poolCountTokensBody(), service.PlatformAnthropic, service.PlatformKimi)
+	c, rec := h.newRequest(t, "/v1/messages/count_tokens", poolCountTokensBody(), service.PlatformAnthropic, service.PlatformOllamaCloud)
 	h.handler.CountTokens(c)
 
 	require.Equal(t, http.StatusOK, rec.Code)
@@ -461,8 +472,8 @@ func TestCompositePoolCountTokensSkipsThenForwardsCountableAccount(t *testing.T)
 
 // 池账号委派分发谓词与结果适配器的纯函数契约。
 func TestCompositePoolAccountDelegationPredicateAndAdapter(t *testing.T) {
-	// 纯 OpenAI 族账号（含 openai/grok/国产 CC 供应商）→ 委派。
-	require.True(t, compositePoolAccountDelegatesToOpenAI(poolKimiAccount(1, 1, 0)))
+	// 纯 OpenAI 族账号（含 openai/grok/固定 CC 协议的供应商）→ 委派。
+	require.True(t, compositePoolAccountDelegatesToOpenAI(poolOllamaChatAccount(1, 1, 0)))
 	require.True(t, compositePoolAccountDelegatesToOpenAI(&service.Account{Platform: service.PlatformOpenAI}))
 	require.True(t, compositePoolAccountDelegatesToOpenAI(&service.Account{Platform: service.PlatformGrok}))
 
@@ -472,7 +483,7 @@ func TestCompositePoolAccountDelegationPredicateAndAdapter(t *testing.T) {
 	require.False(t, compositePoolAccountDelegatesToOpenAI(&service.Account{Platform: service.PlatformAntigravity}))
 
 	// 多协议（adaptive / anthropic-协议）账号 → 既有 Forward（service 协议化 base）。
-	require.False(t, compositePoolAccountDelegatesToOpenAI(poolAdaptiveKimiAccount(3, 1, 0)))
+	require.False(t, compositePoolAccountDelegatesToOpenAI(poolAdaptiveOllamaAccount(3, 1, 0)))
 	require.False(t, compositePoolAccountDelegatesToOpenAI(nil))
 
 	// 结果适配：usage token 计数与元数据逐字段映射，nil 安全。
@@ -500,9 +511,9 @@ func TestCompositePoolAccountDelegationPredicateAndAdapter(t *testing.T) {
 // 入账输入 = prompt_tokens - cached_tokens。转成 ForwardResult 走 generic 计费会把
 // 缓存 token 同时记为输入与缓存读取（双计费）。
 func TestCompositePoolMessagesDelegatedUsageExcludesCachedInputTokens(t *testing.T) {
-	h := newCompositePoolMessagesHarness(t, []*service.Account{poolKimiAccount(41151, 41011, 0)})
+	h := newCompositePoolMessagesHarness(t, []*service.Account{poolOllamaChatAccount(41151, 41011, 0)})
 	h.openAIUpstream.respond = func(compositePoolUpstreamCall, int) *http.Response {
-		body := `{"id":"chatcmpl-pool-cache","object":"chat.completion","created":1,"model":"kimi-k3","choices":[{"index":0,"message":{"role":"assistant","content":"hi"},"finish_reason":"stop"}],"usage":{"prompt_tokens":100,"completion_tokens":7,"prompt_tokens_details":{"cached_tokens":80}}}`
+		body := `{"id":"chatcmpl-pool-cache","object":"chat.completion","created":1,"model":"gpt-oss:120b","choices":[{"index":0,"message":{"role":"assistant","content":"hi"},"finish_reason":"stop"}],"usage":{"prompt_tokens":100,"completion_tokens":7,"prompt_tokens_details":{"cached_tokens":80}}}`
 		return &http.Response{
 			StatusCode: http.StatusOK,
 			Header:     http.Header{"Content-Type": []string{"application/json"}, "X-Request-Id": []string{"req-cc-pool-cache"}},
@@ -510,7 +521,7 @@ func TestCompositePoolMessagesDelegatedUsageExcludesCachedInputTokens(t *testing
 		}
 	}
 
-	c, rec := h.newRequest(t, "/v1/messages", poolMessagesBody(), service.PlatformAnthropic, service.PlatformKimi)
+	c, rec := h.newRequest(t, "/v1/messages", poolMessagesBody(), service.PlatformAnthropic, service.PlatformOllamaCloud)
 	h.handler.Messages(c)
 	require.Equal(t, http.StatusOK, rec.Code)
 

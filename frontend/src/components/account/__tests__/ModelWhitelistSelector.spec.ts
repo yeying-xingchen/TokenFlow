@@ -114,7 +114,7 @@ describe('ModelWhitelistSelector', () => {
     resetPlatformCatalog()
   })
 
-  it.each(['anthropic', 'openai', 'gemini', 'antigravity', 'grok', 'kimi', 'zhipu', 'deepseek', 'minimax', 'opencode_go', 'command_code', 'cline'])(
+  it.each(['anthropic', 'openai', 'gemini', 'antigravity', 'grok', 'opencode_go', 'command_code', 'cline'])(
     'supports upstream sync for %s saved accounts and creation previews',
     (platform) => {
       const wrappers = [
@@ -128,7 +128,7 @@ describe('ModelWhitelistSelector', () => {
     }
   )
 
-  it.each(['typesafe', 'unregistered'])(
+  it.each(['typesafe', 'unregistered', 'kimi', 'zhipu', 'deepseek', 'minimax'])(
     'hides upstream sync for unsupported %s saved accounts and creation previews',
     (platform) => {
       const wrappers = [
@@ -222,6 +222,20 @@ describe('ModelWhitelistSelector', () => {
     await wrapper.findAll('button').find(button => button.text() === 'admin.accounts.addModel')!.trigger('click')
     expect(wrapper.emitted('update:modelValue')).toEqual([[['custom-model']]])
   })
+
+  it.each([['opencode_go', 'muse-spark-1.3-contributor'], ['ollama_cloud', 'gpt-oss:120b']])(
+    'offers active %s models and rejects custom retired IDs without losing an existing selection', async (platform, model) => {
+      const wrapper = mountSelector({ platform, modelValue: ['legacy-id'] })
+      await wrapper.get('div.cursor-pointer').trigger('click')
+      const input = wrapper.get('input[placeholder="admin.accounts.enterCustomModelName"]')
+      await input.setValue('provider/k3-256k')
+      await input.trigger('keydown.enter')
+      expect(wrapper.emitted('update:modelValue')).toBeUndefined()
+      expect(showInfo).toHaveBeenCalledWith('admin.groups.modelAllowlist.errors.retired')
+      await findModelRow(wrapper, model).get('[data-testid="select-model"]').trigger('click')
+      expect(wrapper.emitted('update:modelValue')).toEqual([[['legacy-id', model]]])
+    }
+  )
 
   it('copies a model ID without selecting the model', async () => {
     const wrapper = mountSelector()

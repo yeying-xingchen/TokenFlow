@@ -641,7 +641,7 @@ func TestFrontendServer_Middleware(t *testing.T) {
 			"/responses/compact",
 			"/chat/completions",
 			"/models/gpt-5.5",
-			"/v3/contents/generations/tasks/task-123",
+			"/videos/request-123",
 		}
 
 		for _, path := range apiPaths {
@@ -943,7 +943,7 @@ func TestServeEmbeddedFrontend(t *testing.T) {
 			"/responses/compact",
 			"/chat/completions",
 			"/models/gpt-5.5",
-			"/v3/contents/generations/tasks/task-123",
+			"/videos/request-123",
 		}
 
 		for _, path := range apiPaths {

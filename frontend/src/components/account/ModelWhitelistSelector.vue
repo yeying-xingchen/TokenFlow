@@ -156,6 +156,7 @@ import ModelIcon from '@/components/common/ModelIcon.vue'
 import Icon from '@/components/icons/Icon.vue'
 import { allModels, getModelsByPlatform } from '@/composables/useModelWhitelist'
 import { supportsUpstreamModelSync } from '@/constants/platformCatalog'
+import { isRetiredModel } from '@/constants/retiredModels'
 import { extractApiErrorMessage } from '@/utils/apiError'
 
 const { t } = useI18n()
@@ -243,7 +244,8 @@ const availableOptions = computed(() => {
     }
   }
 
-  return allModels.filter(model => allowedModels.has(model.value))
+  // Aggregators also have their own model IDs outside the general catalog.
+  return Array.from(allowedModels, value => ({ value, label: value }))
 })
 
 const filteredModels = computed(() => {
@@ -278,6 +280,10 @@ const copyModelId = async (model: string) => {
 const addCustom = () => {
   const model = customModel.value.trim()
   if (!model) return
+  if (isRetiredModel(model)) {
+    appStore.showInfo(t('admin.groups.modelAllowlist.errors.retired'))
+    return
+  }
   if (model.includes('*')) {
     appStore.showInfo(t('admin.accounts.modelWildcardNotSupported'))
     return

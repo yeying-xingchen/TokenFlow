@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/domain"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/antigravity"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/claude"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/geminicli"
@@ -206,6 +207,12 @@ func newUpstreamModelSyncInternalError(message string, err error) error {
 	return &UpstreamModelSyncError{Kind: UpstreamModelSyncErrorInternal, Message: message, Err: err}
 }
 
+// Apply retirement only to live catalogs, leaving stored mappings and billing lookups intact.
+func publicModelAllowed(platform, publicName, upstreamID string) bool {
+	return !domain.IsCNProviderPlatform(strings.ToLower(strings.TrimSpace(platform))) &&
+		!domain.IsRetiredModel(publicName) && !domain.IsRetiredModel(upstreamID)
+}
+
 // FetchUpstreamSupportedModels fetches only live model IDs. The admin sync path
 // uses SyncUpstreamModelCatalog so capability metadata can also be persisted.
 func (s *AccountTestService) FetchUpstreamSupportedModels(ctx context.Context, account *Account) ([]string, error) {
@@ -384,7 +391,7 @@ func configuredUpstreamModelsForCapabilitySync(account *Account) []string {
 	models := make([]string, 0)
 	for requestedModel, mappedModel := range account.GetModelMapping() {
 		// Antigravity 运行时补齐的默认透传不是管理员配置的目标，上游目录未列出时不应拉低能力同步完整度。
-		if account.isAntigravityInjectedDefaultPassthrough(requestedModel, mappedModel) {
+		if !publicModelAllowed(account.Platform, requestedModel, mappedModel) || account.isAntigravityInjectedDefaultPassthrough(requestedModel, mappedModel) {
 			continue
 		}
 		mappedModel = strings.TrimSpace(mappedModel)
@@ -569,7 +576,7 @@ func (s *AccountTestService) fetchModelsDevMetadata(
 				}
 			}
 		}
-		if !found {
+		if !found || domain.IsRetiredModel(model.ID) {
 			continue
 		}
 		entry := upstreamMetadataFromModelsDevModel(modelID, model)
@@ -811,6 +818,9 @@ func (s *AccountTestService) fetchUpstreamModelListRequest(ctx context.Context, 
 	}
 	if account == nil {
 		return nil, nil, nil, newUpstreamModelSyncConfigError("Account is required", nil)
+	}
+	if retiredAdminPlatform(account.Platform) {
+		return nil, nil, nil, newUpstreamModelSyncUnsupportedError("This platform has been retired", nil)
 	}
 
 	if account.Platform == PlatformAntigravity && account.Type != AccountTypeAPIKey {
@@ -1534,7 +1544,7 @@ func extractUpstreamModelCatalog(body []byte, grok bool) ([]string, map[string]U
 			continue
 		}
 		modelID := strings.TrimSpace(selectID(capability.upstreamModelEntry))
-		if modelID == "" {
+		if modelID == "" || domain.IsRetiredModel(modelID) {
 			continue
 		}
 		models = append(models, modelID)
@@ -1837,7 +1847,7 @@ func dedupeAndSortModelIDs(models []string) []string {
 	result := make([]string, 0, len(models))
 	for _, model := range models {
 		model = strings.TrimSpace(model)
-		if model == "" {
+		if model == "" || domain.IsRetiredModel(model) {
 			continue
 		}
 		if _, exists := seen[model]; exists {

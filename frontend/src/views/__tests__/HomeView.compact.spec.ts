@@ -7,6 +7,7 @@ const { appStore, authStore } = vi.hoisted(() => ({
   appStore: {
     cachedPublicSettings: {} as Record<string, unknown>,
     siteName: 'Fallback site',
+    apiBaseUrl: 'https://gateway.example.org/v1/',
     siteLogo: '',
     docUrl: '',
     publicSettingsLoaded: true,
@@ -56,7 +57,7 @@ function mountHome(settings: Record<string, unknown> = {}) {
 }
 
 function compactDestination(wrapper: ReturnType<typeof mountHome>) {
-  return wrapper.get('[data-testid="compact-home"]').findComponent(RouterLinkStub).props('to')
+  return wrapper.get('[data-testid="compact-home"] main').findComponent(RouterLinkStub).props('to')
 }
 
 function modelPlazaDestination(wrapper: ReturnType<typeof mountHome>) {
@@ -108,7 +109,45 @@ describe('HomeView compact mode', () => {
     const wrapper = mountHome(settings)
 
     expect(wrapper.find('[data-testid="compact-home"]').exists()).toBe(false)
-    expect(wrapper.find('.terminal-container').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="default-home"]').exists()).toBe(true)
+    expect(wrapper.get('h1').text()).toBe('Test site')
+    expect(wrapper.get('#quickstart').text()).toContain('curl')
+  })
+
+  it('uses the new brand and local guide when the upstream defaults are returned', () => {
+    const wrapper = mountHome({
+      site_name: 'Sub2API',
+      site_subtitle: 'Subscription to API Conversion Platform',
+      doc_url: 'javascript:alert(1)',
+    })
+    expect(wrapper.get('h1 img').attributes('alt')).toBe('词流')
+    expect(wrapper.text()).toContain('home.heroDescription')
+    expect(wrapper.get('main a[href="#quickstart"]').text()).toBe('home.guide')
+  })
+
+  it('preserves the configured logo, subtitle, and external guide', () => {
+    const wrapper = mountHome({ site_logo: '/custom.svg', doc_url: 'https://example.org/docs' })
+    expect(wrapper.get('header img').attributes('src')).toBe('/custom.svg')
+    expect(wrapper.text()).toContain('Test subtitle')
+    expect(wrapper.get('main a[target="_blank"]').attributes('href')).toBe('https://example.org/docs')
+  })
+
+  it('switches the example without duplicating the API version', async () => {
+    const wrapper = mountHome()
+    const panel = wrapper.get('#quickstart')
+    expect(panel.get('code').text()).toContain('/v1/chat/completions')
+    await panel.get('button:nth-child(2)').trigger('click')
+    expect(panel.get('code').text()).toContain('from openai import OpenAI')
+    expect(panel.get('code').text()).not.toContain('/v1/v1')
+  })
+
+  it('closes the mobile navigation with Escape', async () => {
+    const wrapper = mountHome()
+    const menu = wrapper.get('[aria-controls="site-nav"]')
+    await menu.trigger('click')
+    expect(menu.attributes('aria-expanded')).toBe('true')
+    await menu.trigger('keydown.esc')
+    expect(menu.attributes('aria-expanded')).toBe('false')
   })
 
   it('links unauthenticated visitors to login', () => {

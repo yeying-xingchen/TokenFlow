@@ -49,7 +49,7 @@ func (u *chatRoleContractUpstream) Do(req *http.Request, proxyURL string, accoun
 	return u.httpUpstreamRecorder.Do(req, proxyURL, accountID, concurrency)
 }
 
-func TestForwardAsChatCompletions_StrictDeveloperRole(t *testing.T) {
+func TestForwardAsChatCompletions_RetiredTargetsRejectedBeforeRoleAdaptation(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	for _, stream := range []bool{false, true} {
 		for _, target := range []struct{ platform, model, base string }{
@@ -80,31 +80,35 @@ func TestForwardAsChatCompletions_StrictDeveloperRole(t *testing.T) {
 				c, _ := gin.CreateTestContext(recorder)
 				c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(body))
 				result, err := svc.ForwardAsChatCompletions(context.Background(), c, account, body, "", "")
+				require.Error(t, err)
+				require.Nil(t, result)
+				require.Empty(t, upstream.requests)
+				require.Equal(t, http.StatusNotFound, recorder.Code)
+				require.Equal(t, "model_not_found", gjson.GetBytes(recorder.Body.Bytes(), "error.type").String())
+				require.Equal(t, original, body, "per-account adaptation must not mutate the retry body")
+
+				// The same alias on another account may resolve to an active model.
+				upstream.strict = false
+				account = rawChatCompletionsTestAccount()
+				account.Extra = map[string]any{openai_compat.ExtraKeyResponsesSupported: false}
+				account.Credentials["model_mapping"] = map[string]any{"example-alias": "gpt-5.4"}
+				account.Credentials["base_url"] = "https://compatible.example.test/v1"
+				recorder = httptest.NewRecorder()
+				c, _ = gin.CreateTestContext(recorder)
+				c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(body))
+				result, err = svc.ForwardAsChatCompletions(context.Background(), c, account, body, "", "")
 				require.NoError(t, err)
 				require.NotNil(t, result)
 				require.Equal(t, 9, result.Usage.InputTokens)
 				require.Equal(t, 1, result.Usage.OutputTokens)
-				require.Equal(t, target.model, gjson.GetBytes(upstream.lastBody, "model").String())
-				require.Equal(t, "system", gjson.GetBytes(upstream.lastBody, "messages.0.role").String())
+				require.Equal(t, "gpt-5.4", gjson.GetBytes(upstream.lastBody, "model").String())
+				require.Equal(t, "developer", gjson.GetBytes(upstream.lastBody, "messages.0.role").String())
 				require.Equal(t, "Keep these instructions.", gjson.GetBytes(upstream.lastBody, "messages.0.content").String())
-				require.Equal(t, original, body, "per-account adaptation must not mutate the retry body")
 				require.Equal(t, http.StatusOK, recorder.Code)
 				require.Contains(t, recorder.Body.String(), "pong")
 				if stream {
 					require.Contains(t, recorder.Body.String(), "data: [DONE]")
 				}
-
-				// A subsequent attempt with the same body on a compatible account
-				// must still see developer, not the previous account's system role.
-				upstream.strict = false
-				account.Platform = PlatformOpenAI
-				account.Credentials["base_url"] = "https://compatible.example.test/v1"
-				recorder = httptest.NewRecorder()
-				c, _ = gin.CreateTestContext(recorder)
-				c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(body))
-				_, err = svc.ForwardAsChatCompletions(context.Background(), c, account, body, "", "")
-				require.NoError(t, err)
-				require.Equal(t, "developer", gjson.GetBytes(upstream.lastBody, "messages.0.role").String())
 			})
 		}
 	}

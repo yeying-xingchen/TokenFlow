@@ -6,7 +6,7 @@
  * the server (see constants/platformCatalog) use the neutral *_DEFAULT styles.
  */
 
-import { getPlatformSpec } from '@/constants/platformCatalog'
+import { platformDisplayName } from '@/constants/platformCatalog'
 
 export type Platform =
   | 'anthropic'
@@ -361,5 +361,5 @@ export function platformGradientSubtextClass(p: string): string {
 /** 平台展示名：来自平台清单（后端 domain/platforms.go），新登记的平台同样适用。 */
 export function platformLabel(p: string): string {
   if (p === 'composite') return 'Composite'
-  return getPlatformSpec(p)?.display_name ?? (p || 'API')
+  return platformDisplayName(p) || 'API'
 }

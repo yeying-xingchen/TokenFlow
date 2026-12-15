@@ -30,7 +30,7 @@ func openAIChatSessionTestUpstream() *httpUpstreamRecorder {
 		StatusCode: http.StatusOK,
 		Header:     http.Header{"Content-Type": []string{"application/json"}},
 		Body: io.NopCloser(strings.NewReader(
-			`{"id":"chatcmpl_session","object":"chat.completion","model":"deepseek-v4.1-flash","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`,
+			`{"id":"chatcmpl_session","object":"chat.completion","model":"gpt-oss-120b","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`,
 		)),
 	}}
 }
@@ -82,7 +82,7 @@ func TestOpenAIChatSessionIDHeaderDisabledKeepsHeaders(t *testing.T) {
 	}
 	for name, account := range disabled {
 		t.Run(name, func(t *testing.T) {
-			got := sendOpenAIChatSessionTestRequest(t, 7, account, client, `{"model":"deepseek-v4.1-flash","prompt_cache_key":"pck-1"}`)
+			got := sendOpenAIChatSessionTestRequest(t, 7, account, client, `{"model":"gpt-oss-120b","prompt_cache_key":"pck-1"}`)
 			require.Equal(t, want, got)
 		})
 	}
@@ -93,14 +93,14 @@ func TestOpenAIChatSessionIDHeaderStablePerSession(t *testing.T) {
 
 	account := selfHostedRawChatCompletionsTestAccount(map[string]any{OpenAIChatSessionIDExtraKey: true})
 	client := openAIChatSessionClientHeader("session_id", "conv-1", "X-Session-ID", "client-session")
-	body := `{"model":"deepseek-v4.1-flash"}`
+	body := `{"model":"gpt-oss-120b"}`
 
 	first := sendOpenAIChatSessionTestRequest(t, 7, account, client, body).Values(openAIChatSessionIDHeader)
 	require.Equal(t, []string{isolateOpenAIUpstreamSessionID(7, account, "conv-1")}, first, "the client session header wins and the raw X-Session-ID is never forwarded")
 	require.Regexp(t, `^[0-9a-f]{16}$`, first[0])
 	require.Equal(t, first, sendOpenAIChatSessionTestRequest(t, 7, account, client, body).Values(openAIChatSessionIDHeader))
 
-	fromPromptCacheKey := sendOpenAIChatSessionTestRequest(t, 7, account, nil, `{"model":"deepseek-v4.1-flash","prompt_cache_key":"pck-1"}`)
+	fromPromptCacheKey := sendOpenAIChatSessionTestRequest(t, 7, account, nil, `{"model":"gpt-oss-120b","prompt_cache_key":"pck-1"}`)
 	require.Equal(t, []string{isolateOpenAIUpstreamSessionID(7, account, "pck-1")}, fromPromptCacheKey.Values(openAIChatSessionIDHeader))
 
 	require.Empty(t, sendOpenAIChatSessionTestRequest(t, 7, account, nil, body).Values(openAIChatSessionIDHeader))
@@ -111,7 +111,7 @@ func TestOpenAIChatSessionIDHeaderIsolatesAPIKeys(t *testing.T) {
 
 	account := selfHostedRawChatCompletionsTestAccount(map[string]any{OpenAIChatSessionIDExtraKey: true})
 	client := openAIChatSessionClientHeader("session_id", "conv-1")
-	body := `{"model":"deepseek-v4.1-flash"}`
+	body := `{"model":"gpt-oss-120b"}`
 
 	first := sendOpenAIChatSessionTestRequest(t, 7, account, client, body).Get(openAIChatSessionIDHeader)
 	second := sendOpenAIChatSessionTestRequest(t, 8, account, client, body).Get(openAIChatSessionIDHeader)
@@ -125,7 +125,7 @@ func TestForwardResponses_ChatFallbackSessionIDFromPromptCacheKey(t *testing.T) 
 
 	account := forceChatResponsesFallbackAccount()
 	account.Extra[OpenAIChatSessionIDExtraKey] = true
-	body := []byte(`{"model":"deepseek-v4.1-flash","input":"hello","prompt_cache_key":"codex-thread-1","stream":false}`)
+	body := []byte(`{"model":"gpt-oss-120b","input":"hello","prompt_cache_key":"codex-thread-1","stream":false}`)
 
 	tests := []struct {
 		name   string

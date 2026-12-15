@@ -583,8 +583,8 @@ func TestResolveCompositeModelOwnershipCachesConfigState(t *testing.T) {
 		byGroup: map[int64][]Account{
 			groupID: {{
 				ID:          1,
-				Platform:    PlatformDeepseek,
-				Credentials: map[string]any{"model_mapping": map[string]any{"company-model": "deepseek-v4-pro"}},
+				Platform:    PlatformOpenCodeGo,
+				Credentials: map[string]any{"model_mapping": map[string]any{"company-model": "gpt-5.6-luna"}},
 			}},
 		},
 	}
@@ -596,7 +596,7 @@ func TestResolveCompositeModelOwnershipCachesConfigState(t *testing.T) {
 
 	first, err := svc.resolveCompositeModelOwnership(context.Background(), groupID, "company-model")
 	require.NoError(t, err)
-	require.Equal(t, CompositeModelOwnership{TargetPlatform: PlatformDeepseek, Matched: true, RequiredClaimStrength: CompositeClaimExplicit}, first)
+	require.Equal(t, CompositeModelOwnership{TargetPlatform: PlatformOpenCodeGo, Matched: true, RequiredClaimStrength: CompositeClaimExplicit}, first)
 	require.Equal(t, int64(1), repo.listByGroupCalls.Load())
 
 	// TTL 内命中缓存，不再查库。
@@ -609,10 +609,10 @@ func TestResolveCompositeModelOwnershipCachesConfigState(t *testing.T) {
 	svc.modelsListCache.Flush()
 	repo.byGroup[groupID] = []Account{{
 		ID:               1,
-		Platform:         PlatformDeepseek,
+		Platform:         PlatformOpenCodeGo,
 		RateLimitedAt:    &rateLimitedReset,
 		RateLimitResetAt: &rateLimitedReset,
-		Credentials:      map[string]any{"model_mapping": map[string]any{"company-model": "deepseek-v4-pro"}},
+		Credentials:      map[string]any{"model_mapping": map[string]any{"company-model": "gpt-5.6-luna"}},
 	}}
 	transient, err := svc.resolveCompositeModelOwnership(context.Background(), groupID, "company-model")
 	require.NoError(t, err)
@@ -621,7 +621,7 @@ func TestResolveCompositeModelOwnershipCachesConfigState(t *testing.T) {
 
 	// 账号配置变更触发的失效（InvalidateAvailableModelsCache）立即清除归属缓存：
 	// 移除声明即反映为能力消失，不必等 TTL。
-	svc.InvalidateAvailableModelsCache(&groupID, PlatformDeepseek)
+	svc.InvalidateAvailableModelsCache(&groupID, PlatformOpenCodeGo)
 	repo.byGroup[groupID] = []Account{{
 		ID:       2,
 		Platform: PlatformOpenAI,

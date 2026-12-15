@@ -304,7 +304,7 @@ func ProvideGrokQuotaService(
 	return service
 }
 
-// ProvideCNProviderQuotaService 构造国产供应商 Coding Plan 额度探测服务。
+// ProvideCNProviderQuotaService 构造聚合商套餐额度探测服务。
 func ProvideCNProviderQuotaService(
 	accountRepo AccountRepository,
 	proxyRepo ProxyRepository,
@@ -314,7 +314,7 @@ func ProvideCNProviderQuotaService(
 	return NewCNProviderQuotaService(accountRepo, proxyRepo, httpUpstream, cfg)
 }
 
-// ProvideCNProviderBalanceService 构造国产供应商余额探测服务。
+// ProvideCNProviderBalanceService 构造聚合商余额探测服务。
 func ProvideCNProviderBalanceService(
 	accountRepo AccountRepository,
 	proxyRepo ProxyRepository,
@@ -324,10 +324,8 @@ func ProvideCNProviderBalanceService(
 	return NewCNProviderBalanceService(accountRepo, proxyRepo, httpUpstream, cfg)
 }
 
-// ProvideCNProviderBalanceCheckService 构造并启动周期余额/额度检测任务。
-// payg 账号探余额（低余额停调）；coding plan 账号探 5h/weekly 滚动窗口
-// （落 extra 快照供调度阈值评估自动停调）。
-// 间隔取自 gateway.cn_providers.balance_check_interval_minutes；<=0 或关闭时不启动。
+// ProvideCNProviderBalanceCheckService 仅为 Command Code 和 Cline 启动周期用量检测。
+// 保留已有配置名，避免改变聚合商的探测间隔与余额阈值。
 func ProvideCNProviderBalanceCheckService(
 	accountRepo AccountRepository,
 	balanceService *CNProviderBalanceService,
@@ -659,8 +657,9 @@ func ProvideGeminiCachedContentService(repo GeminiCachedContentRepository, compa
 func ProvideScheduledTestService(
 	planRepo ScheduledTestPlanRepository,
 	resultRepo ScheduledTestResultRepository,
+	accounts AccountRepository,
 ) *ScheduledTestService {
-	return NewScheduledTestService(planRepo, resultRepo)
+	return NewScheduledTestService(planRepo, resultRepo, accounts)
 }
 
 // ProvideScheduledTestRunnerService creates and starts ScheduledTestRunnerService.

@@ -478,12 +478,8 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 		return
 	}
 	legacyCompact := service.IsOpenAIResponsesCompactPath(c)
-	nativeV2 := isBareOpenAIResponsesPath(c) && isOpenAIRemoteCompactionV2Request(body)
-	if nativeV2 {
-		// 原生 v2 压缩出站前补注 x-codex-beta-features: remote_compaction_v2，
-		// 与真实 Codex 线型一致（网关链剥头后本级负责恢复，#5586）。
-		service.MarkOpenAINativeCompactionV2(c)
-	}
+	// Compact normalization already checked the trigger and stream flag.
+	nativeV2 := service.IsOpenAINativeCompactionV2(c)
 	// body-signal compact：上游 unary 等待期间向下游发 SSE 注释行心跳，防止
 	// 反向代理空闲超时掐断长压缩连接（#3887）。首拍延迟一个心跳间隔，快速
 	// 失败仍走 JSON+状态码链路；未标记客户端流式或间隔为 0 时是 no-op。
@@ -510,7 +506,6 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 		h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", "Model is not supported by this OpenAI-compatible endpoint for composite groups")
 		return
 	}
-	ingressBodyChanged := false
 	if cappedBody, changed, err := applyOpenAIReasoningEffortPolicyForRequestWithFields(
 		c, apiKey, body, reqModel,
 		ingressFields.ReasoningEffort, ingressFields.ReasoningEffortTop, ingressFields.OutputConfigEffort,
@@ -519,32 +514,9 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 		return
 	} else if changed {
 		body = cappedBody
-		ingressBodyChanged = true
-	}
-	if normalizedBody, changed := normalizeCodexUntrustedContext(body); changed {
-		body = normalizedBody
-		ingressBodyChanged = true
-		reqLog.Info("openai.codex_untrusted_context_normalized",
-			zap.String("normalization", "call_output_to_user_message"),
-		)
-	}
-	if normalizedBody, changed := normalizeCodexAutomationBootstrap(body); changed {
-		body = normalizedBody
-		ingressBodyChanged = true
-		reqLog.Info("openai.codex_automation_bootstrap_normalized",
-			zap.String("normalization", "call_output_to_user_message"),
-		)
-	}
-	if normalizedBody, changed := normalizeCodexDelegationBootstrap(body); changed {
-		body = normalizedBody
-		ingressBodyChanged = true
-		reqLog.Info("openai.codex_delegation_bootstrap_normalized",
-			zap.String("normalization", "call_output_to_user_message"),
-		)
-	}
-	if ingressBodyChanged {
 		ingressFields = parseOpenAIResponsesIngressFields(body)
 	}
+	body = normalizeCodexIngressOutputs(body, &ingressFields, reqLog)
 
 	if !ingressFields.StreamValid {
 		h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", invalidStreamFieldTypeMessage)
@@ -640,7 +612,7 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 	))
 
 	// 提前校验 function_call_output 是否具备可关联上下文，避免上游 400。
-	if !h.validateFunctionCallOutputRequest(c, body, reqLog) {
+	if !h.validateIngressToolOutputs(c, body, &ingressFields, reqLog) {
 		return
 	}
 
@@ -1249,6 +1221,8 @@ func (h *OpenAIGatewayHandler) normalizeOpenAIResponsesCompactRequest(c *gin.Con
 			body = normalized
 		}
 		if isOpenAIRemoteCompactionV2Request(body) {
+			// Preserve the beta feature on the outbound native v2 wire (#5586).
+			service.MarkOpenAINativeCompactionV2(c)
 			return body, true
 		}
 		c.Request.URL.Path = strings.TrimRight(c.Request.URL.Path, "/") + "/compact"
@@ -1945,6 +1919,8 @@ type openAIResponsesIngressFields struct {
 	ReasoningEffort    string
 	ReasoningEffortTop string
 	OutputConfigEffort string
+	Tools              service.ResponsesToolInput
+	duplicateInput     bool
 }
 
 // parseOpenAIResponsesIngressFields 单次只读扫描 /v1/responses 顶层入口字段，
@@ -1966,8 +1942,7 @@ func parseOpenAIResponsesIngressFields(body []byte) openAIResponsesIngressFields
 		seenReasoning
 		seenReasoningTop
 		seenOutputConfig
-		seenAll = seenModel | seenStream | seenServiceTier | seenPrevRespID |
-			seenReasoning | seenReasoningTop | seenOutputConfig
+		seenInput
 	)
 	var seen uint8
 	root.ForEach(func(key, value gjson.Result) bool {
@@ -2018,10 +1993,60 @@ func parseOpenAIResponsesIngressFields(body []byte) openAIResponsesIngressFields
 					fields.OutputConfigEffort = strings.Clone(strings.TrimSpace(effort.String()))
 				}
 			}
+		case "input":
+			if seen&seenInput != 0 {
+				fields.duplicateInput = true
+				break
+			}
+			seen |= seenInput
+			// The value already points into body. Restrict the literal/escape
+			// gate to input so tool declarations cannot trigger a full scan.
+			if value.IsArray() && (strings.Contains(value.Raw, "function_call_output") || strings.Contains(value.Raw, `\u`)) {
+				fields.Tools = service.InspectResponsesToolInput(value)
+			}
 		}
-		return seen != seenAll
+		return true
 	})
 	return fields
+}
+
+// Rewrites only replace existing outputs with messages. They cannot introduce
+// new candidates, but validation must use the final body, not the old call IDs.
+func normalizeCodexIngressOutputs(body []byte, fields *openAIResponsesIngressFields, log *zap.Logger) []byte {
+	tools := fields.Tools
+	changed := false
+	apply := func(normalize func([]byte) ([]byte, bool), event string) {
+		if normalized, ok := normalize(body); ok {
+			body = normalized
+			changed = true
+			log.Info(event, zap.String("normalization", "call_output_to_user_message"))
+		}
+	}
+	if tools.AgentContext {
+		apply(normalizeCodexUntrustedContext, "openai.codex_untrusted_context_normalized")
+	}
+	if tools.Automation {
+		apply(normalizeCodexAutomationBootstrap, "openai.codex_automation_bootstrap_normalized")
+	}
+	if tools.Delegation {
+		apply(normalizeCodexDelegationBootstrap, "openai.codex_delegation_bootstrap_normalized")
+	}
+	if changed {
+		*fields = parseOpenAIResponsesIngressFields(body)
+	}
+	return body
+}
+
+func (h *OpenAIGatewayHandler) validateIngressToolOutputs(c *gin.Context, body []byte, fields *openAIResponsesIngressFields, reqLog *zap.Logger) bool {
+	// A gjson query can match a later duplicate input when the first has no
+	// match. Preserve the original query semantics for ambiguous requests.
+	if fields.duplicateInput {
+		return h.validateFunctionCallOutputRequest(c, body, reqLog)
+	}
+	if !fields.Tools.HasFunctionOutput || fields.PreviousResponseID != "" {
+		return true
+	}
+	return h.checkFunctionCallOutput(c, fields.Tools.Validation, reqLog)
 }
 
 func (h *OpenAIGatewayHandler) validateFunctionCallOutputRequest(c *gin.Context, body []byte, reqLog *zap.Logger) bool {
@@ -2038,10 +2063,13 @@ func (h *OpenAIGatewayHandler) validateFunctionCallOutputRequest(c *gin.Context,
 	}
 
 	previousResponseID := gjson.GetBytes(body, "previous_response_id").String()
-	if strings.TrimSpace(previousResponseID) != "" || validation.HasToolCallContext {
+	return strings.TrimSpace(previousResponseID) != "" || h.checkFunctionCallOutput(c, validation, reqLog)
+}
+
+func (h *OpenAIGatewayHandler) checkFunctionCallOutput(c *gin.Context, validation service.FunctionCallOutputValidation, reqLog *zap.Logger) bool {
+	if validation.HasToolCallContext {
 		return true
 	}
-
 	if validation.HasFunctionCallOutputMissingCallID {
 		reqLog.Warn("openai.request_validation_failed",
 			zap.String("reason", "function_call_output_missing_call_id"),
@@ -3635,6 +3663,9 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 					routeModel = wsRouteModel
 				}
 				mapping, _ := h.gatewayService.ResolveChannelMappingAndRestrict(wsAttemptCtx, apiKey.GroupID, routeModel)
+				if domain.IsRetiredModel(mapping.MappedModel) || domain.IsRetiredModel(account.GetMappedModel(mapping.MappedModel)) {
+					return "", newOpenAIWSUnsupportedModelSwitchError(model)
+				}
 				mappedModelUnchanged := false
 				if previous := turnChannelMapping.Load(); previous != nil && previous.turn < turn {
 					mappedModelUnchanged = strings.TrimSpace(previous.mapping.MappedModel) == strings.TrimSpace(mapping.MappedModel)
@@ -4622,11 +4653,8 @@ func isOpenAIWSUpgradeRequest(r *http.Request) bool {
 // 未命中的值（全部命中或白名单未开启返回空串）。WS 帧与 HTTP 请求体共用该
 // 规则：重复 model 键/大小写变体可能被上游按末值绑定，任一未命中即拒绝。
 func blockedModelAllowlistCandidate(group *service.Group, candidates []string) string {
-	if group == nil || !group.ModelAllowlistEnabled() {
-		return ""
-	}
 	for _, candidate := range candidates {
-		if !group.ModelAllowlist.Allows(candidate) {
+		if domain.IsRetiredModel(candidate) || (group != nil && !group.ModelAllowlist.Allows(candidate)) {
 			return candidate
 		}
 	}

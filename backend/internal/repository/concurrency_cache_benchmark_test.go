@@ -4,9 +4,12 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strconv"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -89,6 +92,52 @@ func BenchmarkAccountConcurrency(b *testing.B) {
 			if err := rdb.Del(ctx, keys...).Err(); err != nil {
 				b.Fatalf("清理扫描键失败: %v", err)
 			}
+		})
+	}
+}
+
+// BenchmarkConcurrencyCache 使用独立的 TEST_REDIS_URL，覆盖调度查询和完整的抢槽/释放路径。
+func BenchmarkConcurrencyCache(b *testing.B) {
+	rdb := newBenchmarkRedisClient(b)
+	defer func() { _ = rdb.Close() }()
+	cache := NewConcurrencyCache(rdb, benchSlotTTLMinutes, 30)
+	ctx := context.Background()
+	baseID := time.Now().UnixNano()
+
+	b.Run("AccountSlot", func(b *testing.B) {
+		var worker atomic.Int64
+		b.ReportAllocs()
+		b.RunParallel(func(pb *testing.PB) {
+			requestID := "bench-" + strconv.FormatInt(worker.Add(1), 10)
+			for pb.Next() {
+				ok, err := cache.AcquireAccountSlot(ctx, baseID, 10000, requestID)
+				if err != nil || !ok {
+					b.Errorf("acquire: ok=%v, err=%v", ok, err)
+					return
+				}
+				if err := cache.ReleaseAccountSlot(ctx, baseID, requestID); err != nil {
+					b.Error(err)
+					return
+				}
+			}
+		})
+	})
+	for _, size := range []int{10, 100} {
+		b.Run(fmt.Sprintf("AccountsLoadBatch/%d", size), func(b *testing.B) {
+			accounts := make([]service.AccountWithConcurrency, size)
+			for i := range accounts {
+				accounts[i] = service.AccountWithConcurrency{ID: baseID + int64(i), MaxConcurrency: 10}
+			}
+			b.ReportAllocs()
+			b.ResetTimer()
+			b.RunParallel(func(pb *testing.PB) {
+				for pb.Next() {
+					if _, err := cache.GetAccountsLoadBatch(ctx, accounts); err != nil {
+						b.Error(err)
+						return
+					}
+				}
+			})
 		})
 	}
 }

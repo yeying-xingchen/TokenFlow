@@ -96,13 +96,13 @@ func (u *attemptPolicyUpstream) respondFor(req *http.Request, body []byte) *http
 		// Responses JSON 对象（含 id，供响应→账号绑定与 usage 解析）。
 		if gjson.GetBytes(body, "stream").Bool() {
 			sse := "event: response.completed\n" +
-				`data: {"type":"response.completed","response":{"id":"resp_pin","object":"response","status":"completed","model":"deepseek-chat","output":[],"usage":{"input_tokens":200000,"output_tokens":100000,"total_tokens":300000}}}` + "\n\n"
+				`data: {"type":"response.completed","response":{"id":"resp_pin","object":"response","status":"completed","model":"gpt-5.4-mini","output":[],"usage":{"input_tokens":200000,"output_tokens":100000,"total_tokens":300000}}}` + "\n\n"
 			return compositeDispatchResponse("text/event-stream", sse)
 		}
 		return compositeDispatchResponse("application/json",
-			`{"id":"resp_pin","object":"response","status":"completed","model":"deepseek-chat","output":[],"usage":{"input_tokens":200000,"output_tokens":100000,"total_tokens":300000}}`)
+			`{"id":"resp_pin","object":"response","status":"completed","model":"gpt-5.4-mini","output":[],"usage":{"input_tokens":200000,"output_tokens":100000,"total_tokens":300000}}`)
 	}
-	return compositeDispatchResponse("application/json", `{"id":"resp_pin","object":"chat.completion","model":"deepseek-chat","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":200000,"completion_tokens":100000,"total_tokens":300000}}`)
+	return compositeDispatchResponse("application/json", `{"id":"resp_pin","object":"chat.completion","model":"gpt-5.4-mini","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":200000,"completion_tokens":100000,"total_tokens":300000}}`)
 }
 
 func (u *attemptPolicyUpstream) Do(req *http.Request, _ string, accountID int64, _ int) (*http.Response, error) {
@@ -478,12 +478,12 @@ func postAttemptPolicyRequest(t *testing.T, router *gin.Engine, path, body strin
 func TestCompositePoolAttemptPolicyChannelRestrictionSwitchesPlatform(t *testing.T) {
 	now := time.Now().UTC()
 	quotaCache := &attemptPolicyQuotaCache{entries: map[string]*service.UserPlatformQuotaCacheEntry{
-		service.PlatformDeepseek: allowedAttemptPolicyEntry(now),
-		service.PlatformOpenAI:   allowedAttemptPolicyEntry(now),
+		service.PlatformCline:  allowedAttemptPolicyEntry(now),
+		service.PlatformOpenAI: allowedAttemptPolicyEntry(now),
 	}}
 	upstream := &attemptPolicyUpstream{}
-	// 渠道只把 deepseek-flash 列入 openai 平台允许定价；deepseek 平台无任何
-	// 定价行 → RestrictModels 下 deepseek 平台对该模型受限。
+	// 渠道只把 gpt-4o-mini 列入 openai 平台允许定价；cline 平台无任何
+	// 定价行 → RestrictModels 下 cline 平台对该模型受限。
 	channel := &service.Channel{
 		ID:                 1,
 		Status:             service.StatusActive,
@@ -491,13 +491,13 @@ func TestCompositePoolAttemptPolicyChannelRestrictionSwitchesPlatform(t *testing
 		RestrictModels:     true,
 		BillingModelSource: service.BillingModelSourceRequested,
 		ModelPricing: []service.ChannelModelPricing{
-			{Platform: service.PlatformOpenAI, Models: []string{"deepseek-flash"}},
+			{Platform: service.PlatformOpenAI, Models: []string{"gpt-4o-mini"}},
 		},
 	}
 	router := newCompositePoolAttemptPolicyRouter(t, attemptPolicyRouterInput{
 		accounts: []service.Account{
-			newAttemptPolicyAccount(4333, service.PlatformDeepseek, 1, map[string]any{"deepseek-flash": "deepseek-chat"}),
-			newAttemptPolicyAccount(4334, service.PlatformOpenAI, 2, map[string]any{"deepseek-flash": "deepseek-chat"}),
+			newAttemptPolicyAccount(4333, service.PlatformCline, 1, map[string]any{"gpt-4o-mini": "gpt-5.4-mini"}),
+			newAttemptPolicyAccount(4334, service.PlatformOpenAI, 2, map[string]any{"gpt-4o-mini": "gpt-5.4-mini"}),
 		},
 		quotaCache: quotaCache,
 		upstream:   upstream,
@@ -505,13 +505,13 @@ func TestCompositePoolAttemptPolicyChannelRestrictionSwitchesPlatform(t *testing
 	})
 
 	w := postAttemptPolicyRequest(t, router, "/v1/chat/completions",
-		`{"model":"deepseek-flash","messages":[{"role":"user","content":"hi"}],"stream":false}`)
+		`{"model":"gpt-4o-mini","messages":[{"role":"user","content":"hi"}],"stream":false}`)
 
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	hosts := upstream.hosts()
 	require.NotEmpty(t, hosts)
 	for _, host := range hosts {
-		require.NotContains(t, host, "deepseek-pool-fake.test",
+		require.NotContains(t, host, "cline-pool-fake.test",
 			"channel-restricted platform must never receive the paid request")
 		require.Contains(t, host, "openai-pool-fake.test",
 			"request must be served by an allowed platform")
@@ -522,15 +522,15 @@ func TestCompositePoolAttemptPolicyChannelRestrictionSwitchesPlatform(t *testing
 func TestCompositePoolAttemptPolicyQuotaExhaustedSkipsPlatform(t *testing.T) {
 	now := time.Now().UTC()
 	quotaCache := &attemptPolicyQuotaCache{entries: map[string]*service.UserPlatformQuotaCacheEntry{
-		service.PlatformOpenAI:   exhaustedAttemptPolicyEntry(now),
-		service.PlatformDeepseek: allowedAttemptPolicyEntry(now),
+		service.PlatformOpenAI: exhaustedAttemptPolicyEntry(now),
+		service.PlatformCline:  allowedAttemptPolicyEntry(now),
 	}}
 	upstream := &attemptPolicyUpstream{}
 	userRepo := &attemptPolicyUserRepo{}
 	router := newCompositePoolAttemptPolicyRouter(t, attemptPolicyRouterInput{
 		accounts: []service.Account{
-			newAttemptPolicyAccount(4333, service.PlatformOpenAI, 1, map[string]any{"deepseek-flash": "deepseek-chat"}),
-			newAttemptPolicyAccount(4334, service.PlatformDeepseek, 2, map[string]any{"deepseek-flash": "deepseek-chat"}),
+			newAttemptPolicyAccount(4333, service.PlatformOpenAI, 1, map[string]any{"gpt-4o-mini": "gpt-5.4-mini"}),
+			newAttemptPolicyAccount(4334, service.PlatformCline, 2, map[string]any{"gpt-4o-mini": "gpt-5.4-mini"}),
 		},
 		quotaCache: quotaCache,
 		upstream:   upstream,
@@ -538,7 +538,7 @@ func TestCompositePoolAttemptPolicyQuotaExhaustedSkipsPlatform(t *testing.T) {
 	})
 
 	w := postAttemptPolicyRequest(t, router, "/v1/chat/completions",
-		`{"model":"deepseek-flash","messages":[{"role":"user","content":"hi"}],"stream":false}`)
+		`{"model":"gpt-4o-mini","messages":[{"role":"user","content":"hi"}],"stream":false}`)
 
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	for _, host := range upstream.hosts() {
@@ -550,7 +550,7 @@ func TestCompositePoolAttemptPolicyQuotaExhaustedSkipsPlatform(t *testing.T) {
 	incremented := quotaCache.incrSnapshot()
 	require.NotEmpty(t, incremented, "successful usage must increment the user×platform quota")
 	for _, platform := range incremented {
-		require.Equal(t, service.PlatformDeepseek, platform,
+		require.Equal(t, service.PlatformCline, platform,
 			"quota must be deducted on the actually selected platform, never composite/openai default")
 	}
 }
@@ -559,8 +559,8 @@ func TestCompositePoolAttemptPolicyQuotaExhaustedSkipsPlatform(t *testing.T) {
 func TestCompositePoolAttemptPolicyDenyDoesNotDoubleCountRPM(t *testing.T) {
 	now := time.Now().UTC()
 	quotaCache := &attemptPolicyQuotaCache{entries: map[string]*service.UserPlatformQuotaCacheEntry{
-		service.PlatformDeepseek: allowedAttemptPolicyEntry(now),
-		service.PlatformOpenAI:   allowedAttemptPolicyEntry(now),
+		service.PlatformCline:  allowedAttemptPolicyEntry(now),
+		service.PlatformOpenAI: allowedAttemptPolicyEntry(now),
 	}}
 	rpmCache := &attemptPolicyRPMCache{}
 	upstream := &attemptPolicyUpstream{}
@@ -571,13 +571,13 @@ func TestCompositePoolAttemptPolicyDenyDoesNotDoubleCountRPM(t *testing.T) {
 		RestrictModels:     true,
 		BillingModelSource: service.BillingModelSourceRequested,
 		ModelPricing: []service.ChannelModelPricing{
-			{Platform: service.PlatformOpenAI, Models: []string{"deepseek-flash"}},
+			{Platform: service.PlatformOpenAI, Models: []string{"gpt-4o-mini"}},
 		},
 	}
 	router := newCompositePoolAttemptPolicyRouter(t, attemptPolicyRouterInput{
 		accounts: []service.Account{
-			newAttemptPolicyAccount(4333, service.PlatformDeepseek, 1, map[string]any{"deepseek-flash": "deepseek-chat"}),
-			newAttemptPolicyAccount(4334, service.PlatformOpenAI, 2, map[string]any{"deepseek-flash": "deepseek-chat"}),
+			newAttemptPolicyAccount(4333, service.PlatformCline, 1, map[string]any{"gpt-4o-mini": "gpt-5.4-mini"}),
+			newAttemptPolicyAccount(4334, service.PlatformOpenAI, 2, map[string]any{"gpt-4o-mini": "gpt-5.4-mini"}),
 		},
 		quotaCache:  quotaCache,
 		rpmCache:    rpmCache,
@@ -587,7 +587,7 @@ func TestCompositePoolAttemptPolicyDenyDoesNotDoubleCountRPM(t *testing.T) {
 	})
 
 	w := postAttemptPolicyRequest(t, router, "/v1/chat/completions",
-		`{"model":"deepseek-flash","messages":[{"role":"user","content":"hi"}],"stream":false}`)
+		`{"model":"gpt-4o-mini","messages":[{"role":"user","content":"hi"}],"stream":false}`)
 
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	require.Len(t, upstream.hosts(), 1, "failover via policy mask must end in exactly one paid attempt")
@@ -599,29 +599,29 @@ func TestCompositePoolAttemptPolicyDenyDoesNotDoubleCountRPM(t *testing.T) {
 func TestCompositePoolAttemptPolicyMappingOrderPerAttempt(t *testing.T) {
 	now := time.Now().UTC()
 	quotaCache := &attemptPolicyQuotaCache{entries: map[string]*service.UserPlatformQuotaCacheEntry{
-		service.PlatformDeepseek: allowedAttemptPolicyEntry(now),
-		service.PlatformOpenAI:   allowedAttemptPolicyEntry(now),
+		service.PlatformCline:  allowedAttemptPolicyEntry(now),
+		service.PlatformOpenAI: allowedAttemptPolicyEntry(now),
 	}}
-	upstream := &attemptPolicyUpstream{failHost: map[string]bool{"deepseek-pool-fake.test": true}}
-	// 渠道映射只配置在 openai 平台行：deepseek-flash → deepseek-pro。
+	upstream := &attemptPolicyUpstream{failHost: map[string]bool{"cline-pool-fake.test": true}}
+	// 渠道映射只配置在 openai 平台行：gpt-4o-mini → gpt-4.1。
 	channel := &service.Channel{
 		ID:                 1,
 		Status:             service.StatusActive,
 		GroupIDs:           []int64{attemptPolicyGroupID},
 		BillingModelSource: service.BillingModelSourceRequested,
 		ModelMapping: map[string]map[string]string{
-			service.PlatformOpenAI: {"deepseek-flash": "deepseek-pro"},
+			service.PlatformOpenAI: {"gpt-4o-mini": "gpt-4.1"},
 		},
 	}
 	router := newCompositePoolAttemptPolicyRouter(t, attemptPolicyRouterInput{
 		accounts: []service.Account{
-			// deepseek 账号首跳上游失败 → failover；其账号映射 deepseek-flash→deepseek-chat。
-			newAttemptPolicyAccount(4333, service.PlatformDeepseek, 1, map[string]any{"deepseek-flash": "deepseek-chat"}),
-			// openai 账号在渠道映射结果上再套账号映射 deepseek-pro→deepseek-final；
-			// identity key 保留 deepseek-flash 以通过池 claims 能力门。公开模型若
+			// cline 账号首跳上游失败 → failover；其账号映射 gpt-4o-mini→gpt-5.4-mini。
+			newAttemptPolicyAccount(4333, service.PlatformCline, 1, map[string]any{"gpt-4o-mini": "gpt-5.4-mini"}),
+			// openai 账号在渠道映射结果上再套账号映射 gpt-4.1→gpt-4.1-nano；
+			// identity key 保留 gpt-4o-mini 以通过池 claims 能力门。公开模型若
 			// 被错误地先做账号映射会得到 "account-direct"（渠道行无该映射，保持
-			// 原样），与正确顺序的 "deepseek-final" 可判别。
-			newAttemptPolicyAccount(4334, service.PlatformOpenAI, 2, map[string]any{"deepseek-flash": "account-direct", "deepseek-pro": "deepseek-final"}),
+			// 原样），与正确顺序的 "gpt-4.1-nano" 可判别。
+			newAttemptPolicyAccount(4334, service.PlatformOpenAI, 2, map[string]any{"gpt-4o-mini": "account-direct", "gpt-4.1": "gpt-4.1-nano"}),
 		},
 		quotaCache: quotaCache,
 		upstream:   upstream,
@@ -629,7 +629,7 @@ func TestCompositePoolAttemptPolicyMappingOrderPerAttempt(t *testing.T) {
 	})
 
 	w := postAttemptPolicyRequest(t, router, "/v1/chat/completions",
-		`{"model":"deepseek-flash","messages":[{"role":"user","content":"hi"}],"stream":false}`)
+		`{"model":"gpt-4o-mini","messages":[{"role":"user","content":"hi"}],"stream":false}`)
 
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	captured := upstream.snapshot()
@@ -639,15 +639,15 @@ func TestCompositePoolAttemptPolicyMappingOrderPerAttempt(t *testing.T) {
 	for _, item := range captured {
 		byHost[item.host] = item
 	}
-	deepseekAttempt, ok := byHost["deepseek-pool-fake.test"]
-	require.True(t, ok, "deepseek account must be attempted first")
-	require.Equal(t, "deepseek-chat", gjson.GetBytes(deepseekAttempt.body, "model").String(),
-		"deepseek attempt must apply only its own account mapping (no cross-platform channel mapping)")
+	clineAttempt, ok := byHost["cline-pool-fake.test"]
+	require.True(t, ok, "cline account must be attempted first")
+	require.Equal(t, "gpt-5.4-mini", gjson.GetBytes(clineAttempt.body, "model").String(),
+		"cline attempt must apply only its own account mapping (no cross-platform channel mapping)")
 
 	openAIAttempt, ok := byHost["openai-pool-fake.test"]
 	require.True(t, ok, "failover must reach the openai account")
-	require.Equal(t, "deepseek-final", gjson.GetBytes(openAIAttempt.body, "model").String(),
-		"openai attempt must apply channel mapping (deepseek-flash→deepseek-pro) then account mapping (→deepseek-final)")
+	require.Equal(t, "gpt-4.1-nano", gjson.GetBytes(openAIAttempt.body, "model").String(),
+		"openai attempt must apply channel mapping (gpt-4o-mini→gpt-4.1) then account mapping (→gpt-4.1-nano)")
 }
 
 // ── 5) pinned 请求遭平台配额拒绝：原 policy 错误、不外呼、不改绑定 ───────────
@@ -656,14 +656,14 @@ func TestCompositePoolAttemptPolicyPinnedQuotaDeniedStaysOnOwner(t *testing.T) {
 	// owner 选 openai 平台账号（priority 1）：openai 账号走原生 Responses 转发，
 	// 成功后 bindHTTPResponseAccount 落 response→account 与 owner 绑定。
 	quotaCache := &attemptPolicyQuotaCache{entries: map[string]*service.UserPlatformQuotaCacheEntry{
-		service.PlatformDeepseek: allowedAttemptPolicyEntry(now),
-		service.PlatformOpenAI:   allowedAttemptPolicyEntry(now),
+		service.PlatformCline:  allowedAttemptPolicyEntry(now),
+		service.PlatformOpenAI: allowedAttemptPolicyEntry(now),
 	}}
 	upstream := &attemptPolicyUpstream{}
 	router := newCompositePoolAttemptPolicyRouter(t, attemptPolicyRouterInput{
 		accounts: []service.Account{
-			newAttemptPolicyAccount(4334, service.PlatformOpenAI, 1, map[string]any{"deepseek-flash": "deepseek-chat"}),
-			newAttemptPolicyAccount(4333, service.PlatformDeepseek, 2, map[string]any{"deepseek-flash": "deepseek-chat"}),
+			newAttemptPolicyAccount(4334, service.PlatformOpenAI, 1, map[string]any{"gpt-4o-mini": "gpt-5.4-mini"}),
+			newAttemptPolicyAccount(4333, service.PlatformCline, 2, map[string]any{"gpt-4o-mini": "gpt-5.4-mini"}),
 		},
 		quotaCache: quotaCache,
 		upstream:   upstream,
@@ -671,7 +671,7 @@ func TestCompositePoolAttemptPolicyPinnedQuotaDeniedStaysOnOwner(t *testing.T) {
 
 	// 请求 A：/v1/responses 成功 → 上游响应 id=resp_pin 绑定到 openai 账号。
 	wA := postAttemptPolicyRequest(t, router, "/v1/responses",
-		`{"model":"deepseek-flash","input":"hi","prompt_cache_key":"sess-attempt-pin","stream":false}`)
+		`{"model":"gpt-4o-mini","input":"hi","prompt_cache_key":"sess-attempt-pin","stream":false}`)
 	require.Equal(t, http.StatusOK, wA.Code, wA.Body.String())
 	capturedAfterA := len(upstream.snapshot())
 	require.NotEmpty(t, upstream.hosts())
@@ -682,7 +682,7 @@ func TestCompositePoolAttemptPolicyPinnedQuotaDeniedStaysOnOwner(t *testing.T) {
 	// 请求 B：同会话 + prevID 命中状态归属 → 配额拒绝必须以原 policy 错误终止：
 	// 429+Retry-After（非 400 掩盖），不外呼、不换账号、绑定不删。
 	wB := postAttemptPolicyRequest(t, router, "/v1/responses",
-		`{"model":"deepseek-flash","input":"continue","prompt_cache_key":"sess-attempt-pin","previous_response_id":"resp_pin","stream":false}`)
+		`{"model":"gpt-4o-mini","input":"continue","prompt_cache_key":"sess-attempt-pin","previous_response_id":"resp_pin","stream":false}`)
 	require.Equal(t, http.StatusTooManyRequests, wB.Code, wB.Body.String())
 	require.Contains(t, wB.Body.String(), "rate_limit_exceeded")
 	require.NotEmpty(t, wB.Header().Get("Retry-After"))
@@ -691,7 +691,7 @@ func TestCompositePoolAttemptPolicyPinnedQuotaDeniedStaysOnOwner(t *testing.T) {
 	// 请求 C：配额恢复后同 prevID 仍服务 → 绑定未被删除且未跨账号。
 	quotaCache.setEntry(service.PlatformOpenAI, allowedAttemptPolicyEntry(now))
 	wC := postAttemptPolicyRequest(t, router, "/v1/responses",
-		`{"model":"deepseek-flash","input":"continue","prompt_cache_key":"sess-attempt-pin","previous_response_id":"resp_pin","stream":false}`)
+		`{"model":"gpt-4o-mini","input":"continue","prompt_cache_key":"sess-attempt-pin","previous_response_id":"resp_pin","stream":false}`)
 	require.Equal(t, http.StatusOK, wC.Code, wC.Body.String())
 	require.Len(t, upstream.snapshot(), capturedAfterA+1)
 	lastHost := upstream.hosts()[len(upstream.hosts())-1]
@@ -706,24 +706,24 @@ func TestCompositePoolAttemptPolicyPinnedQuotaDeniedStaysOnOwner(t *testing.T) {
 func TestCompositePoolAttemptPolicyDenyKeepsStickyBinding(t *testing.T) {
 	now := time.Now().UTC()
 	quotaCache := &attemptPolicyQuotaCache{entries: map[string]*service.UserPlatformQuotaCacheEntry{
-		service.PlatformDeepseek: allowedAttemptPolicyEntry(now),
-		service.PlatformOpenAI:   allowedAttemptPolicyEntry(now),
+		service.PlatformCline:  allowedAttemptPolicyEntry(now),
+		service.PlatformOpenAI: allowedAttemptPolicyEntry(now),
 	}}
 	upstream := &attemptPolicyUpstream{}
 	stickyCache := newAttemptPolicyStickyCache()
 	router := newCompositePoolAttemptPolicyRouter(t, attemptPolicyRouterInput{
 		accounts: []service.Account{
-			newAttemptPolicyAccount(4333, service.PlatformDeepseek, 1, map[string]any{"deepseek-flash": "deepseek-chat"}),
-			newAttemptPolicyAccount(4334, service.PlatformOpenAI, 2, map[string]any{"deepseek-flash": "deepseek-chat"}),
+			newAttemptPolicyAccount(4333, service.PlatformCline, 1, map[string]any{"gpt-4o-mini": "gpt-5.4-mini"}),
+			newAttemptPolicyAccount(4334, service.PlatformOpenAI, 2, map[string]any{"gpt-4o-mini": "gpt-5.4-mini"}),
 		},
 		quotaCache:  quotaCache,
 		upstream:    upstream,
 		stickyCache: stickyCache,
 	})
 
-	// 请求 1：session 建立粘性绑定（deepseek priority 1 命中）。
+	// 请求 1：session 建立粘性绑定（cline priority 1 命中）。
 	w1 := postAttemptPolicyRequest(t, router, "/v1/chat/completions",
-		`{"model":"deepseek-flash","messages":[{"role":"user","content":"hi"}],"prompt_cache_key":"sess-ap-sticky","stream":false}`)
+		`{"model":"gpt-4o-mini","messages":[{"role":"user","content":"hi"}],"prompt_cache_key":"sess-ap-sticky","stream":false}`)
 	require.Equal(t, http.StatusOK, w1.Code, w1.Body.String())
 	bindings1, setCnt1, deleteCnt1 := stickyCache.snapshot()
 	t.Logf("DEBUG sticky bindings after R1: %v set=%d delete=%d", bindings1, setCnt1, deleteCnt1)
@@ -734,14 +734,14 @@ func TestCompositePoolAttemptPolicyDenyKeepsStickyBinding(t *testing.T) {
 		require.Equal(t, int64(4333), accountID, "sticky binding must point at the first-served account")
 	}
 
-	// deepseek 平台配额耗尽。
-	quotaCache.setEntry(service.PlatformDeepseek, exhaustedAttemptPolicyEntry(now))
+	// cline 平台配额耗尽。
+	quotaCache.setEntry(service.PlatformCline, exhaustedAttemptPolicyEntry(now))
 	hostsBefore := len(upstream.hosts())
 
-	// 请求 2：同 session → sticky 命中 deepseek → quota 预检拒绝 → mask 重选
+	// 请求 2：同 session → sticky 命中 cline → quota 预检拒绝 → mask 重选
 	// openai 成功。全程不允许清除原 sticky 绑定。
 	w2 := postAttemptPolicyRequest(t, router, "/v1/chat/completions",
-		`{"model":"deepseek-flash","messages":[{"role":"user","content":"hi"}],"prompt_cache_key":"sess-ap-sticky","stream":false}`)
+		`{"model":"gpt-4o-mini","messages":[{"role":"user","content":"hi"}],"prompt_cache_key":"sess-ap-sticky","stream":false}`)
 	require.Equal(t, http.StatusOK, w2.Code, w2.Body.String())
 	for _, host := range upstream.hosts()[hostsBefore:] {
 		require.Contains(t, host, "openai-pool-fake.test",
@@ -760,13 +760,13 @@ func TestCompositePoolAttemptPolicyDenyKeepsStickyBinding(t *testing.T) {
 }
 
 // ── 7) 兄弟账号同平台：sticky X、deny 落平台后 Y 不外呼、Z 接管、delKeys=0 ────
-// 复审 A 场景：池含 X/Y(deepseek)+Z(opencode)，sticky 绑 X；deepseek 平台被
+// 复审 A 场景：池含 X/Y(cline)+Z(opencode)，sticky 绑 X；cline 平台被
 // policy deny 后 masked 重选里 sticky X 与兄弟 Y 都不得被平台失配清绑定，
-// 整个 deepseek 平台零外呼，Z 接管后 sticky 经正常 Set 改绑 Z。
+// 整个 cline 平台零外呼，Z 接管后 sticky 经正常 Set 改绑 Z。
 func TestCompositePoolAttemptPolicyDenyWithSiblingAccountsKeepsBinding(t *testing.T) {
 	now := time.Now().UTC()
 	quotaCache := &attemptPolicyQuotaCache{entries: map[string]*service.UserPlatformQuotaCacheEntry{
-		service.PlatformDeepseek:   allowedAttemptPolicyEntry(now),
+		service.PlatformCline:      allowedAttemptPolicyEntry(now),
 		service.PlatformOpenAI:     allowedAttemptPolicyEntry(now),
 		service.PlatformOpenCodeGo: allowedAttemptPolicyEntry(now),
 	}}
@@ -774,40 +774,40 @@ func TestCompositePoolAttemptPolicyDenyWithSiblingAccountsKeepsBinding(t *testin
 	stickyCache := newAttemptPolicyStickyCache()
 	router := newCompositePoolAttemptPolicyRouter(t, attemptPolicyRouterInput{
 		accounts: []service.Account{
-			newAttemptPolicyAccount(4333, service.PlatformDeepseek, 1, map[string]any{"deepseek-flash": "deepseek-chat"}),
-			newAttemptPolicyAccount(4335, service.PlatformDeepseek, 2, map[string]any{"deepseek-flash": "deepseek-chat"}),
-			newAttemptPolicyAccount(4336, service.PlatformOpenCodeGo, 3, map[string]any{"deepseek-flash": "deepseek-chat"}),
+			newAttemptPolicyAccount(4333, service.PlatformCline, 1, map[string]any{"gpt-4o-mini": "gpt-5.4-mini"}),
+			newAttemptPolicyAccount(4335, service.PlatformCline, 2, map[string]any{"gpt-4o-mini": "gpt-5.4-mini"}),
+			newAttemptPolicyAccount(4336, service.PlatformOpenCodeGo, 3, map[string]any{"gpt-4o-mini": "omen-alpha"}),
 		},
 		quotaCache:  quotaCache,
 		upstream:    upstream,
 		stickyCache: stickyCache,
 	})
 
-	// 请求 1：session 绑定 X（deepseek priority 1）。
+	// 请求 1：session 绑定 X（cline priority 1）。
 	w1 := postAttemptPolicyRequest(t, router, "/v1/chat/completions",
-		`{"model":"deepseek-flash","messages":[{"role":"user","content":"hi"}],"prompt_cache_key":"sess-ap-sibling","stream":false}`)
+		`{"model":"gpt-4o-mini","messages":[{"role":"user","content":"hi"}],"prompt_cache_key":"sess-ap-sibling","stream":false}`)
 	require.Equal(t, http.StatusOK, w1.Code, w1.Body.String())
 	bindings1, _, deleteCnt1 := stickyCache.snapshot()
 	require.Equal(t, 0, deleteCnt1)
 	require.Len(t, bindings1, 1)
 	for _, accountID := range bindings1 {
-		require.Equal(t, int64(4333), accountID, "session must bind the first-served deepseek account X")
+		require.Equal(t, int64(4333), accountID, "session must bind the first-served cline account X")
 	}
 
-	// deepseek 平台配额耗尽（X/Y 所在平台整体被 deny）。
-	quotaCache.setEntry(service.PlatformDeepseek, exhaustedAttemptPolicyEntry(now))
+	// cline 平台配额耗尽（X/Y 所在平台整体被 deny）。
+	quotaCache.setEntry(service.PlatformCline, exhaustedAttemptPolicyEntry(now))
 	hostsBefore := len(upstream.hosts())
 
-	// 请求 2：同 session → sticky X 命中 → deepseek quota 拒绝 → masked 重选：
+	// 请求 2：同 session → sticky X 命中 → cline quota 拒绝 → masked 重选：
 	// X/Y 同平台均不外呼、绑定不清，Z（opencode）接管成功。
 	w2 := postAttemptPolicyRequest(t, router, "/v1/chat/completions",
-		`{"model":"deepseek-flash","messages":[{"role":"user","content":"hi"}],"prompt_cache_key":"sess-ap-sibling","stream":false}`)
+		`{"model":"gpt-4o-mini","messages":[{"role":"user","content":"hi"}],"prompt_cache_key":"sess-ap-sibling","stream":false}`)
 	require.Equal(t, http.StatusOK, w2.Code, w2.Body.String())
 	hostsR2 := upstream.hosts()[hostsBefore:]
 	require.NotEmpty(t, hostsR2)
 	for _, host := range hostsR2 {
-		require.NotContains(t, host, "deepseek-pool-fake.test",
-			"sibling deepseek accounts must never receive the request after the platform denial")
+		require.NotContains(t, host, "cline-pool-fake.test",
+			"sibling cline accounts must never receive the request after the platform denial")
 		require.Contains(t, host, "opencode_go-pool-fake.test",
 			"request must be served by the remaining healthy platform")
 	}
@@ -827,8 +827,8 @@ func TestCompositePoolAttemptPolicyDenyWithSiblingAccountsKeepsBinding(t *testin
 func TestCompositePoolAttemptPolicyUpstreamRestrictionDoesNotMaskSiblingAccount(t *testing.T) {
 	now := time.Now().UTC()
 	quotaCache := &attemptPolicyQuotaCache{entries: map[string]*service.UserPlatformQuotaCacheEntry{
-		service.PlatformDeepseek: allowedAttemptPolicyEntry(now),
-		service.PlatformOpenAI:   allowedAttemptPolicyEntry(now),
+		service.PlatformCline:  allowedAttemptPolicyEntry(now),
+		service.PlatformOpenAI: allowedAttemptPolicyEntry(now),
 	}}
 	upstream := &attemptPolicyUpstream{}
 	channel := &service.Channel{
@@ -838,28 +838,28 @@ func TestCompositePoolAttemptPolicyUpstreamRestrictionDoesNotMaskSiblingAccount(
 		RestrictModels:     true,
 		BillingModelSource: service.BillingModelSourceUpstream,
 		ModelMapping: map[string]map[string]string{
-			service.PlatformAnthropic: {"deepseek-flash": "unlisted-claude"},
-			service.PlatformDeepseek:  {"deepseek-flash": "deepseek-mid"},
+			service.PlatformAnthropic: {"gpt-4o-mini": "unlisted-claude"},
+			service.PlatformCline:     {"gpt-4o-mini": "account-alias"},
 		},
 		ModelPricing: []service.ChannelModelPricing{
-			{Platform: service.PlatformDeepseek, Models: []string{"deepseek-allowed"}},
+			{Platform: service.PlatformCline, Models: []string{"gpt-5.4-mini"}},
 		},
 	}
-	// 4341（deepseek priority 1）：映射为受限的 deepseek-blocked；
-	// 4342（deepseek priority 2）：经渠道映射 deepseek-mid → deepseek-allowed（合法）；
+	// 4341（cline priority 1）：映射为受限的 gpt-5.1；
+	// 4342（cline priority 2）：经渠道映射 account-alias → gpt-5.4-mini（合法）；
 	// 4343（openai priority 3）：映射为受限的 gpt-blocked（用于凑成双平台池）。
 	router := newCompositePoolAttemptPolicyRouter(t, attemptPolicyRouterInput{
 		accounts: []service.Account{
-			newAttemptPolicyAccount(4341, service.PlatformDeepseek, 1, map[string]any{
-				"deepseek-flash": "deepseek-blocked",
-				"deepseek-mid":   "deepseek-blocked",
+			newAttemptPolicyAccount(4341, service.PlatformCline, 1, map[string]any{
+				"gpt-4o-mini":   "gpt-5.1",
+				"account-alias": "gpt-5.1",
 			}),
-			newAttemptPolicyAccount(4342, service.PlatformDeepseek, 2, map[string]any{
-				"deepseek-flash": "deepseek-allowed",
-				"deepseek-mid":   "deepseek-allowed",
+			newAttemptPolicyAccount(4342, service.PlatformCline, 2, map[string]any{
+				"gpt-4o-mini":   "gpt-5.4-mini",
+				"account-alias": "gpt-5.4-mini",
 			}),
 			newAttemptPolicyAccount(4343, service.PlatformOpenAI, 3, map[string]any{
-				"deepseek-flash": "gpt-blocked",
+				"gpt-4o-mini": "gpt-blocked",
 			}),
 		},
 		quotaCache: quotaCache,
@@ -868,10 +868,10 @@ func TestCompositePoolAttemptPolicyUpstreamRestrictionDoesNotMaskSiblingAccount(
 	})
 
 	w := postAttemptPolicyRequest(t, router, "/v1/chat/completions",
-		`{"model":"deepseek-flash","messages":[{"role":"user","content":"hi"}],"stream":false}`)
+		`{"model":"gpt-4o-mini","messages":[{"role":"user","content":"hi"}],"stream":false}`)
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	captured := upstream.snapshot()
 	require.Len(t, captured, 1)
-	require.Contains(t, captured[0].host, "deepseek-pool-fake.test")
-	require.Equal(t, "deepseek-allowed", gjson.GetBytes(captured[0].body, "model").String())
+	require.Contains(t, captured[0].host, "cline-pool-fake.test")
+	require.Equal(t, "gpt-5.4-mini", gjson.GetBytes(captured[0].body, "model").String())
 }

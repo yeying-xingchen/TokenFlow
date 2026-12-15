@@ -31,7 +31,7 @@ func newConversationGuardRecorder(path string, body []byte) *conversationGuardRe
 }
 
 // TestForwardConversationFieldRejectedWithBadRequest 验证 D2/C37′ 的端到端语义：
-// 原生 Responses 账号（ollama_cloud adaptive / deepseek responses）的入站 body 携带
+// 原生 Responses 账号（ollama_cloud adaptive / ollama_cloud responses）的入站 body 携带
 // conversation 时，网关显式应答 400 invalid_request_error（client-visible 状态码断
 // 言），不向上游转发、不触发账号 failover；body 不携带 conversation 时同一账号正常
 // 出站（证明 400 只由 conversation 触发，而非签名改动引入的通用错误）。
@@ -54,10 +54,10 @@ func TestForwardConversationFieldRejectedWithBadRequest(t *testing.T) {
 		require.Contains(t, recorder.rec.Body.String(), "conversation")
 	})
 
-	t.Run("deepseek responses gets 400 too", func(t *testing.T) {
+	t.Run("ollama_cloud responses gets 400 too", func(t *testing.T) {
 		upstream := &httpUpstreamRecorder{err: errors.New("must not reach upstream")}
 		svc := &OpenAIGatewayService{cfg: rawChatCompletionsTestConfig(), httpUpstream: upstream}
-		account := adaptiveProtocolTestAccount(PlatformDeepseek, nil)
+		account := adaptiveProtocolTestAccount(PlatformOllamaCloud, nil)
 		account.Credentials["api_protocol"] = APIProtocolResponses
 
 		recorder := newConversationGuardRecorder("/v1/responses", body)

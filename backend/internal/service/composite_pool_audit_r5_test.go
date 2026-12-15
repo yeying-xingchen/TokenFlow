@@ -42,11 +42,11 @@ func TestEstimateInflightReservation_CompositePoolAndResolvedTarget(t *testing.T
 	}})
 	snap.set(groupID, PlatformOllamaCloud, []Account{{
 		ID: 2, Platform: PlatformOllamaCloud, Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true,
-		Credentials: map[string]any{"api_key": "sk-ol", "model_mapping": map[string]any{"coding-flagship": "qwen3.5:397b"}},
+		Credentials: map[string]any{"api_key": "sk-ol", "model_mapping": map[string]any{"coding-flagship": "mistral-large-3:675b"}},
 	}})
-	snap.set(groupID, PlatformDeepseek, []Account{{
-		ID: 3, Platform: PlatformDeepseek, Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true,
-		Credentials: map[string]any{"api_key": "sk-ds", "model_mapping": map[string]any{"coding-flagship": "deepseek-v4-pro"}},
+	snap.set(groupID, PlatformCline, []Account{{
+		ID: 3, Platform: PlatformCline, Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true,
+		Credentials: map[string]any{"api_key": "sk-cline", "model_mapping": map[string]any{"coding-flagship": "gpt-5.4"}},
 	}})
 
 	// 1. 跨族候选池（GatewayService）：从候选平台桶读取映射模型估算预留，不查不存在的 composite 桶。
@@ -70,7 +70,7 @@ func TestEstimateInflightReservation_CompositePoolAndResolvedTarget(t *testing.T
 		accountRepo:       repo,
 		schedulerSnapshot: NewSchedulerSnapshotService(snap, nil, repo, nil, cfg),
 	}
-	oaPoolCtx := WithCompositeCandidatePlatforms(context.Background(), []string{PlatformDeepseek, PlatformOllamaCloud})
+	oaPoolCtx := WithCompositeCandidatePlatforms(context.Background(), []string{PlatformCline, PlatformOllamaCloud})
 	oaCost, oaOK := openAISvc.EstimateInflightReservation(oaPoolCtx, apiKey, InflightEstimateRequest{
 		Model:     "coding-flagship",
 		BodyBytes: 400,
@@ -79,8 +79,8 @@ func TestEstimateInflightReservation_CompositePoolAndResolvedTarget(t *testing.T
 	require.True(t, oaOK, "OpenAI-family composite pool must read candidate buckets instead of empty openai bucket")
 	require.Greater(t, oaCost, 0.0)
 
-	// 3. 单目标 composite（ResolvedTargetPlatform=deepseek）：查 deepseek 桶而非 openai 桶。
-	singleCtx := WithResolvedTargetPlatform(context.Background(), PlatformDeepseek)
+	// 3. 单目标 composite（ResolvedTargetPlatform=cline）：查 cline 桶而非 openai 桶。
+	singleCtx := WithResolvedTargetPlatform(context.Background(), PlatformCline)
 	singleCost, singleOK := openAISvc.EstimateInflightReservation(singleCtx, apiKey, InflightEstimateRequest{
 		Model:     "coding-flagship",
 		BodyBytes: 400,
@@ -157,10 +157,10 @@ func TestWithoutCompositeRouteContext_ClearsPoolStateOnFallbackGroup(t *testing.
 		Source:                CompositeRouteSourceAccountPool,
 		GroupID:               primaryID,
 		PublicModel:           "claude-sonnet-4-5",
-		CandidatePlatforms:    []string{PlatformDeepseek, PlatformOllamaCloud},
+		CandidatePlatforms:    []string{PlatformCline, PlatformOllamaCloud},
 		RequiredClaimStrength: CompositeClaimExplicit,
 	})
-	ctx = WithCompositePoolDeniedPlatforms(ctx, []string{PlatformDeepseek})
+	ctx = WithCompositePoolDeniedPlatforms(ctx, []string{PlatformCline})
 
 	// 非 Claude Code 客户端触发降级分组切换后，不应残留原分组候选池导致 anthropic 兜底组选不出账号。
 	selected, err := svc.SelectAccountForModelWithExclusions(ctx, &primaryID, "", "claude-sonnet-4-5", nil)
@@ -183,23 +183,23 @@ func TestCompositePoolChannelRestriction_NonPoolPlatformAndAccountUpstreamScope(
 		RestrictModels:     true,
 		BillingModelSource: BillingModelSourceChannelMapped,
 		ModelMapping: map[string]map[string]string{
-			// 非池内的 anthropic 平台把别名映射到未配价模型；池内 deepseek / ollama_cloud 正常配价。
+			// 非池内的 anthropic 平台把别名映射到未配价模型；池内 cline / ollama_cloud 正常配价。
 			PlatformAnthropic:   {"shared-alias": "unlisted-claude"},
-			PlatformDeepseek:    {"shared-alias": "deepseek-chat"},
-			PlatformOllamaCloud: {"shared-alias": "qwen3.5:397b"},
+			PlatformCline:       {"shared-alias": "gpt-4.1-mini"},
+			PlatformOllamaCloud: {"shared-alias": "mistral-large-3:675b"},
 		},
 		ModelPricing: []ChannelModelPricing{
-			{Platform: PlatformDeepseek, Models: []string{"deepseek-chat"}},
-			{Platform: PlatformOllamaCloud, Models: []string{"qwen3.5:397b"}},
+			{Platform: PlatformCline, Models: []string{"gpt-4.1-mini"}},
+			{Platform: PlatformOllamaCloud, Models: []string{"mistral-large-3:675b"}},
 		},
 	}
 	channelSvc := newPoolAttemptChannelService(t, ch)
 	oaSvc := newPoolAttemptOpenAIGateway(channelSvc)
 	gwSvc := &GatewayService{channelService: channelSvc}
 
-	poolCtx := WithCompositeCandidatePlatforms(context.Background(), []string{PlatformDeepseek, PlatformOllamaCloud})
+	poolCtx := WithCompositeCandidatePlatforms(context.Background(), []string{PlatformCline, PlatformOllamaCloud})
 	require.False(t, oaSvc.checkChannelPricingRestriction(poolCtx, &groupID, "shared-alias"),
-		"non-pool anthropic channel mapping must not block [deepseek, ollama_cloud] pool")
+		"non-pool anthropic channel mapping must not block [cline, ollama_cloud] pool")
 	require.False(t, gwSvc.checkChannelPricingRestriction(poolCtx, &groupID, "shared-alias"))
 
 	allRestrictedCtx := WithCompositeCandidatePlatforms(context.Background(), []string{PlatformAnthropic})
@@ -274,7 +274,7 @@ func TestBuildOpenAIAPIKeyModelsRequest_MultiProtocolEmptyBaseURLAndWWWHost(t *t
 
 	// 2. models.dev 已知 host 匹配同时识别 www.ollama.com。
 	registry := map[string]modelsDevProvider{
-		"ollama-cloud": {Models: map[string]modelsDevModel{"qwen3.5:397b": {}}},
+		"ollama-cloud": {Models: map[string]modelsDevModel{"mistral-large-3:675b": {}}},
 	}
 	provider, ok := matchModelsDevProvider(registry, "https://www.ollama.com/v1")
 	require.True(t, ok)
@@ -284,7 +284,7 @@ func TestBuildOpenAIAPIKeyModelsRequest_MultiProtocolEmptyBaseURLAndWWWHost(t *t
 func TestAnthropicProtocolEndpointURL_LegacyHostOllamaCloudV1(t *testing.T) {
 	legacyAcc := &Account{
 		ID:       9101,
-		Platform: PlatformDeepseek,
+		Platform: PlatformCommandCode,
 		Type:     AccountTypeAPIKey,
 		Credentials: map[string]any{
 			"api_key":      "sk-ollama",
@@ -303,8 +303,8 @@ func TestOllamaCloudResponsesMaxOutputTokensClamp_StripsOverCapMaxTokensAlongsid
 		Type:        AccountTypeAPIKey,
 		Credentials: map[string]any{"api_key": "sk-ol", "base_url": "https://ollama.com/v1"},
 	}
-	body := []byte(`{"model":"qwen3.5:397b","max_output_tokens":4096,"max_tokens":256000}`)
-	out := ollamaCloudClampResponsesMaxOutputTokensBody(acc, "qwen3.5:397b", body)
+	body := []byte(`{"model":"mistral-large-3:675b","max_output_tokens":4096,"max_tokens":256000}`)
+	out := ollamaCloudClampResponsesMaxOutputTokensBody(acc, "mistral-large-3:675b", body)
 	require.Equal(t, int64(4096), gjson.GetBytes(out, "max_output_tokens").Int())
 	require.False(t, gjson.GetBytes(out, "max_tokens").Exists(), "over-cap residual max_tokens must be stripped")
 }

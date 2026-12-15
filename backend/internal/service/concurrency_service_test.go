@@ -452,6 +452,39 @@ func TestGenerateRequestID_UsesStablePrefixAndMonotonicCounter(t *testing.T) {
 	require.Equal(t, n1+1, n2, "计数器应单调递增")
 }
 
+func BenchmarkAccountsLoadBatchCacheHit(b *testing.B) {
+	for _, size := range []int{1, 100, 1000} {
+		b.Run(strconv.Itoa(size), func(b *testing.B) {
+			accounts := make([]AccountWithConcurrency, size)
+			cache := &stubConcurrencyCacheForTest{loadBatch: make(map[int64]*AccountLoadInfo, size)}
+			for i := range accounts {
+				id := int64(10000 + i)
+				accounts[i] = AccountWithConcurrency{ID: id, MaxConcurrency: 10}
+				cache.loadBatch[id] = &AccountLoadInfo{AccountID: id, CurrentConcurrency: 1, LoadRate: 10}
+			}
+			svc := NewConcurrencyService(cache)
+			svc.SetAccountLoadBatchCacheTTL(time.Hour)
+			ctx := context.Background()
+			if _, err := svc.GetAccountsLoadBatch(ctx, accounts); err != nil {
+				b.Fatal(err)
+			}
+			b.ReportAllocs()
+			b.ResetTimer()
+			b.RunParallel(func(pb *testing.PB) {
+				for pb.Next() {
+					if _, err := svc.GetAccountsLoadBatch(ctx, accounts); err != nil {
+						b.Error(err)
+						return
+					}
+				}
+			})
+			if cache.loadBatchCalls.Load() != 1 {
+				b.Fatal("unexpected cache miss")
+			}
+		})
+	}
+}
+
 func TestGetAccountsLoadBatch_ReturnsCorrectData(t *testing.T) {
 	expected := map[int64]*AccountLoadInfo{
 		1: {AccountID: 1, CurrentConcurrency: 3, WaitingCount: 0, LoadRate: 60},
@@ -475,6 +508,26 @@ func TestGetAccountsLoadBatch_NilCache(t *testing.T) {
 	result, err := svc.GetAccountsLoadBatch(context.Background(), nil)
 	require.NoError(t, err)
 	require.Empty(t, result)
+}
+
+func TestAccountLoadBatchCacheKeyIncludesEveryIDAndLimit(t *testing.T) {
+	accounts := make([]AccountWithConcurrency, 100)
+	for i := range accounts {
+		accounts[i] = AccountWithConcurrency{ID: int64(i + 1), MaxConcurrency: 4}
+	}
+	key := accountLoadBatchCacheKey(accounts)
+	for i := range accounts {
+		accounts[i].ID++
+		require.NotEqual(t, key, accountLoadBatchCacheKey(accounts))
+		accounts[i].ID--
+		accounts[i].MaxConcurrency = -1
+		require.NotEqual(t, key, accountLoadBatchCacheKey(accounts))
+		accounts[i].MaxConcurrency = 4
+	}
+	require.Equal(t, key, accountLoadBatchCacheKey(accounts))
+	require.NotEqual(t, key, accountLoadBatchCacheKey(accounts[:99]))
+	accounts[0], accounts[1] = accounts[1], accounts[0]
+	require.NotEqual(t, key, accountLoadBatchCacheKey(accounts))
 }
 
 func TestGetAccountsLoadBatch_UsesShortTTLCache(t *testing.T) {

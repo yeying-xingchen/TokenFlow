@@ -144,3 +144,122 @@ func TestUsageLog_GetStatsWithFilters_AggregatesAndEndpoints(t *testing.T) {
 	require.NotEmpty(t, stats.UpstreamEndpoints)
 	require.NotEmpty(t, stats.EndpointPaths)
 }
+
+func TestUsageLog_GetGeminiUsageTotalsBatch_ClassesAndWindow(t *testing.T) {
+	ctx := context.Background()
+	tx := testEntTx(t)
+	client := tx.Client()
+	repo := newUsageLogRepositoryWithSQL(client, tx)
+	user := mustCreateUser(t, client, &service.User{})
+	key := mustCreateApiKey(t, client, &service.APIKey{UserID: user.ID})
+	mixed := mustCreateAccount(t, client, &service.Account{Name: "gemini-mixed"})
+	pro := mustCreateAccount(t, client, &service.Account{Name: "gemini-pro"})
+	empty := mustCreateAccount(t, client, &service.Account{Name: "gemini-empty"})
+	start := time.Now().UTC().Truncate(time.Second)
+	end := start.Add(time.Minute)
+	multiplier, override := 1.5, 2.0
+	for _, log := range []service.UsageLog{
+		{AccountID: mixed.ID, CreatedAt: start, Model: "Gemini-FLASH", InputTokens: 3, TotalCost: 1},
+		{AccountID: mixed.ID, CreatedAt: start, Model: "some-LiTe-preview", OutputTokens: 4, TotalCost: 10, AccountStatsCost: &override, AccountRateMultiplier: &multiplier},
+		{AccountID: mixed.ID, CreatedAt: start, Model: "gemini-pro", RequestedModel: "flash", CacheReadTokens: 5, TotalCost: 3},
+		{AccountID: pro.ID, CreatedAt: start, Model: "other", CacheCreationTokens: 6, TotalCost: 4, AccountRateMultiplier: &multiplier},
+		{AccountID: mixed.ID, CreatedAt: start.Add(-time.Second), Model: "pro", InputTokens: 99},
+		{AccountID: empty.ID, CreatedAt: end, Model: "flash", InputTokens: 99},
+	} {
+		log.UserID, log.APIKeyID = user.ID, key.ID
+		_, err := repo.Create(ctx, &log)
+		require.NoError(t, err)
+	}
+
+	got, err := repo.GetGeminiUsageTotalsBatch(ctx, []int64{mixed.ID, pro.ID, empty.ID, mixed.ID}, start, end)
+	require.NoError(t, err)
+	require.Equal(t, map[int64]service.GeminiUsageTotals{
+		mixed.ID: {FlashRequests: 2, FlashTokens: 7, FlashCost: 4, ProRequests: 1, ProTokens: 5, ProCost: 3},
+		pro.ID:   {ProRequests: 1, ProTokens: 6, ProCost: 6},
+		empty.ID: {},
+	}, got)
+}
+
+func TestUsageLog_GetStatsWithFilters_PathRollup(t *testing.T) {
+	ctx := context.Background()
+	tx := testEntTx(t)
+	client := tx.Client()
+	repo := newUsageLogRepositoryWithSQL(client, tx)
+	user := mustCreateUser(t, client, &service.User{})
+	key := mustCreateApiKey(t, client, &service.APIKey{UserID: user.ID})
+	account := mustCreateAccount(t, client, &service.Account{Name: "stats-rollup"})
+	filters := usagestats.UsageLogFilters{UserID: user.ID}
+
+	empty, err := repo.GetStatsWithFilters(ctx, filters)
+	require.NoError(t, err)
+	zero := 0.0
+	require.Equal(t, &usagestats.UsageStats{TotalAccountCost: &zero}, empty)
+
+	in, padded, out, blank := "/in", " /in ", "/out", "  "
+	d10, d30, d90 := 10, 30, 90
+	multiplier, override := 2.0, 0.75
+	for _, log := range []service.UsageLog{
+		{InboundEndpoint: &in, UpstreamEndpoint: &out, DurationMs: &d10, InputTokens: 1},
+		{InboundEndpoint: &in, UpstreamEndpoint: &out, DurationMs: &d30, OutputTokens: 2},
+		{InboundEndpoint: &padded, UpstreamEndpoint: &out, CacheReadTokens: 3},
+		{InboundEndpoint: &in, UpstreamEndpoint: &blank, DurationMs: &d90, CacheCreationTokens: 4},
+		{InboundEndpoint: &in, AccountStatsCost: &override, AccountRateMultiplier: &multiplier},
+	} {
+		log.UserID, log.APIKeyID, log.AccountID = user.ID, key.ID, account.ID
+		log.Model, log.TotalCost, log.ActualCost = "pro", 1, 0.5
+		_, err := repo.Create(ctx, &log)
+		require.NoError(t, err)
+	}
+
+	stats, err := repo.GetStatsWithFilters(ctx, filters)
+	require.NoError(t, err)
+	require.Equal(t, int64(5), stats.TotalRequests)
+	require.Equal(t, int64(10), stats.TotalTokens)
+	require.Equal(t, 5.5, *stats.TotalAccountCost)
+	require.InDelta(t, 130.0/3, stats.AverageDurationMs, 1e-9)
+	require.Equal(t, []EndpointStat{
+		{Endpoint: "/in", Requests: 5, TotalTokens: 10, Cost: 5, ActualCost: 2.5, AccountCost: 5.5},
+	}, stats.Endpoints)
+	require.Equal(t, []EndpointStat{
+		{Endpoint: "/out", Requests: 3, TotalTokens: 6, Cost: 3, ActualCost: 1.5, AccountCost: 3},
+		{Endpoint: "unknown", Requests: 2, TotalTokens: 4, Cost: 2, ActualCost: 1, AccountCost: 2.5},
+	}, stats.UpstreamEndpoints)
+	require.Equal(t, []EndpointStat{
+		{Endpoint: "/in -> /out", Requests: 3, TotalTokens: 6, Cost: 3, ActualCost: 1.5, AccountCost: 3},
+		{Endpoint: "/in -> unknown", Requests: 2, TotalTokens: 4, Cost: 2, ActualCost: 1, AccountCost: 2.5},
+	}, stats.EndpointPaths)
+}
+
+func TestUsageLog_GetUserSpendingRanking_LimitAfterTotals(t *testing.T) {
+	ctx := context.Background()
+	tx := testEntTx(t)
+	client := tx.Client()
+	repo := newUsageLogRepositoryWithSQL(client, tx)
+	account := mustCreateAccount(t, client, &service.Account{Name: "stats-ranking"})
+	// 使用独立历史窗口，避免其他测试已提交的日志进入全局排行。
+	start := time.Date(2001, 2, 3, 4, 5, 0, 0, time.UTC)
+	end := start.Add(time.Minute)
+	var users []*service.User
+	for _, name := range []string{"first", "second", "third"} {
+		user := mustCreateUser(t, client, &service.User{Username: name})
+		users = append(users, user)
+		key := mustCreateApiKey(t, client, &service.APIKey{UserID: user.ID})
+		for _, at := range []time.Time{start, start.Add(time.Second), end} {
+			_, err := repo.Create(ctx, &service.UsageLog{
+				UserID: user.ID, APIKeyID: key.ID, AccountID: account.ID, CreatedAt: at,
+				Model: "pro", ActualCost: 0.5, InputTokens: 10,
+			})
+			require.NoError(t, err)
+		}
+	}
+
+	got, err := repo.GetUserSpendingRanking(ctx, start, end, 2)
+	require.NoError(t, err)
+	require.Equal(t, &UserSpendingRankingResponse{
+		Ranking: []UserSpendingRankingItem{
+			{UserID: users[0].ID, Email: users[0].Email, Username: "first", ActualCost: 1, Requests: 2, Tokens: 20},
+			{UserID: users[1].ID, Email: users[1].Email, Username: "second", ActualCost: 1, Requests: 2, Tokens: 20},
+		},
+		TotalActualCost: 3, TotalRequests: 6, TotalTokens: 60,
+	}, got)
+}

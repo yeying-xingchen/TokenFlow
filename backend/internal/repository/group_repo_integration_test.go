@@ -252,6 +252,23 @@ func (s *GroupRepoSuite) TestUpdate() {
 	s.Require().Equal("updated", got.Name)
 }
 
+func (s *GroupRepoSuite) TestCodexTicketPreferenceRoundTrip() {
+	group := &service.Group{
+		Name: "ticket-preference", Platform: service.PlatformOpenAI, RateMultiplier: 1,
+		Status: service.StatusActive, SubscriptionType: service.SubscriptionTypeStandard, CodexTicketEnabled: true,
+	}
+	s.Require().NoError(s.repo.Create(s.ctx, group))
+	got, err := s.repo.GetByID(s.ctx, group.ID)
+	s.Require().NoError(err)
+	s.Require().True(got.CodexTicketEnabled)
+
+	got.CodexTicketEnabled = false
+	s.Require().NoError(s.repo.Update(s.ctx, got))
+	got, err = s.repo.GetByID(s.ctx, group.ID)
+	s.Require().NoError(err)
+	s.Require().False(got.CodexTicketEnabled)
+}
+
 func (s *GroupRepoSuite) TestI18n_RoundTrip() {
 	group := &service.Group{
 		Name:             "i18n-roundtrip",

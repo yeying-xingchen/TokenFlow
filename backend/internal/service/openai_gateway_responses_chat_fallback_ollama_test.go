@@ -50,45 +50,46 @@ func runOllamaResponsesChatFallback(t *testing.T, account *Account, body []byte,
 	return rec, upstream
 }
 
-func TestResponsesChatFallback_OllamaDeepSeek_ClampMaxOutputTokens(t *testing.T) {
-	account := ollamaUpstreamTestAccount(PlatformDeepseek, 601)
+func TestResponsesChatFallback_Ollama_ClampMaxOutputTokens(t *testing.T) {
+	account := ollamaUpstreamTestAccount(PlatformOpenAI, 601)
 
 	t.Run("256000 clamps to 65535", func(t *testing.T) {
-		body := []byte(`{"model":"deepseek-v4-flash","input":"hello","max_output_tokens":256000,"stream":false}`)
-		upstreamJSON := `{"id":"chatcmpl_ollama","object":"chat.completion","model":"deepseek-v4-flash","choices":[{"index":0,"message":{"role":"assistant","content":"hi"},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":5,"total_tokens":8}}`
+		body := []byte(`{"model":"gpt-oss:120b-cloud","input":"hello","max_output_tokens":256000,"stream":false}`)
+		upstreamJSON := `{"id":"chatcmpl_ollama","object":"chat.completion","model":"gpt-oss:120b-cloud","choices":[{"index":0,"message":{"role":"assistant","content":"hi"},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":5,"total_tokens":8}}`
 		_, upstream := runOllamaResponsesChatFallback(t, account, body, upstreamJSON, false)
-		require.Equal(t, "deepseek-v4-flash", gjson.GetBytes(upstream.lastBody, "model").String())
+		require.Equal(t, "gpt-oss:120b-cloud", gjson.GetBytes(upstream.lastBody, "model").String())
 		require.Equal(t, int64(65535), gjson.GetBytes(upstream.lastBody, "max_completion_tokens").Int())
 	})
 
 	t.Run("1000 stays 1000", func(t *testing.T) {
-		body := []byte(`{"model":"deepseek-v4-flash","input":"hello","max_output_tokens":1000,"stream":false}`)
-		upstreamJSON := `{"id":"chatcmpl_ollama","object":"chat.completion","model":"deepseek-v4-flash","choices":[{"index":0,"message":{"role":"assistant","content":"hi"},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":5,"total_tokens":8}}`
+		body := []byte(`{"model":"gpt-oss:120b-cloud","input":"hello","max_output_tokens":1000,"stream":false}`)
+		upstreamJSON := `{"id":"chatcmpl_ollama","object":"chat.completion","model":"gpt-oss:120b-cloud","choices":[{"index":0,"message":{"role":"assistant","content":"hi"},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":5,"total_tokens":8}}`
 		_, upstream := runOllamaResponsesChatFallback(t, account, body, upstreamJSON, false)
 		require.Equal(t, int64(1000), gjson.GetBytes(upstream.lastBody, "max_completion_tokens").Int())
 	})
 }
 
-// TestResponsesChatFallback_OllamaDeepSeek_ReasoningAliasStreaming 验证流式响应侧
+// TestResponsesChatFallback_Ollama_ReasoningAliasStreaming 验证流式响应侧
 // 归一化：上游 delta.reasoning / delta.thinking 与官方形态 delta.reasoning_content
 // 在归一化之后产出完全相同的 reasoning 输出（同一转换路径跑多个输入对比）。
 // normalizeStreamIDs 抹平响应里每次运行随机生成的 item id 与 created_at 时间戳，
 // 使两条输入路径的 SSE 输出可做语义级字节比较。
 var normalizeStreamIDs = regexp.MustCompile(`("item_[0-9a-f]+"|"created_at":[0-9]+)`)
 
-func TestResponsesChatFallback_OllamaDeepSeek_ReasoningAliasStreaming(t *testing.T) {
-	account := ollamaUpstreamTestAccount(PlatformDeepseek, 602)
-	body := []byte(`{"model":"deepseek-v4-flash","input":"hello","max_output_tokens":1000,"stream":true}`)
+func TestResponsesChatFallback_Ollama_ReasoningAliasStreaming(t *testing.T) {
+	account := ollamaUpstreamTestAccount(PlatformOpenAI, 602)
+	account.Extra[OpenAIChatReasoningContentExtraKey] = true
+	body := []byte(`{"model":"gpt-oss:120b-cloud","input":"hello","max_output_tokens":1000,"stream":true}`)
 
 	run := func(reasoningField string) string {
 		upstreamBody := strings.Join([]string{
-			`data: {"id":"chatcmpl_ollama","object":"chat.completion.chunk","model":"deepseek-v4-flash","choices":[{"index":0,"delta":{"role":"assistant"},"finish_reason":null}]}`,
+			`data: {"id":"chatcmpl_ollama","object":"chat.completion.chunk","model":"gpt-oss:120b-cloud","choices":[{"index":0,"delta":{"role":"assistant"},"finish_reason":null}]}`,
 			"",
-			`data: {"id":"chatcmpl_ollama","object":"chat.completion.chunk","model":"deepseek-v4-flash","choices":[{"index":0,"delta":{` + reasoningField + `},"finish_reason":null}]}`,
+			`data: {"id":"chatcmpl_ollama","object":"chat.completion.chunk","model":"gpt-oss:120b-cloud","choices":[{"index":0,"delta":{` + reasoningField + `},"finish_reason":null}]}`,
 			"",
-			`data: {"id":"chatcmpl_ollama","object":"chat.completion.chunk","model":"deepseek-v4-flash","choices":[{"index":0,"delta":{"content":"final answer"},"finish_reason":null}]}`,
+			`data: {"id":"chatcmpl_ollama","object":"chat.completion.chunk","model":"gpt-oss:120b-cloud","choices":[{"index":0,"delta":{"content":"final answer"},"finish_reason":null}]}`,
 			"",
-			`data: {"id":"chatcmpl_ollama","object":"chat.completion.chunk","model":"deepseek-v4-flash","choices":[],"usage":{"prompt_tokens":3,"completion_tokens":5,"total_tokens":8}}`,
+			`data: {"id":"chatcmpl_ollama","object":"chat.completion.chunk","model":"gpt-oss:120b-cloud","choices":[],"usage":{"prompt_tokens":3,"completion_tokens":5,"total_tokens":8}}`,
 			"",
 			"data: [DONE]",
 			"",
@@ -114,22 +115,23 @@ func TestResponsesChatFallback_OllamaDeepSeek_ReasoningAliasStreaming(t *testing
 	}
 }
 
-func TestResponsesChatFallback_OllamaDeepSeek_ThinkingAliasNonStreaming(t *testing.T) {
-	account := ollamaUpstreamTestAccount(PlatformDeepseek, 603)
-	body := []byte(`{"model":"deepseek-v4-flash","input":"hello","max_output_tokens":1000,"stream":false}`)
-	upstreamJSON := `{"id":"chatcmpl_ollama","object":"chat.completion","model":"deepseek-v4-flash","choices":[{"index":0,"message":{"role":"assistant","thinking":"abc","content":"final answer"},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":5,"total_tokens":8}}`
+func TestResponsesChatFallback_Ollama_ThinkingAliasNonStreaming(t *testing.T) {
+	account := ollamaUpstreamTestAccount(PlatformOpenAI, 603)
+	account.Extra[OpenAIChatReasoningContentExtraKey] = true
+	body := []byte(`{"model":"gpt-oss:120b-cloud","input":"hello","max_output_tokens":1000,"stream":false}`)
+	upstreamJSON := `{"id":"chatcmpl_ollama","object":"chat.completion","model":"gpt-oss:120b-cloud","choices":[{"index":0,"message":{"role":"assistant","thinking":"abc","content":"final answer"},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":5,"total_tokens":8}}`
 	rec, _ := runOllamaResponsesChatFallback(t, account, body, upstreamJSON, false)
 	require.Equal(t, "reasoning", gjson.Get(rec.Body.String(), "output.0.type").String())
 	require.Equal(t, "abc", gjson.Get(rec.Body.String(), "output.0.summary.0.text").String())
 	require.Equal(t, "final answer", gjson.Get(rec.Body.String(), "output.1.content.0.text").String())
 }
 
-func TestResponsesChatFallback_OfficialDeepSeek_Untouched(t *testing.T) {
-	official := officialDeepSeekTestAccount(604)
-	body := []byte(`{"model":"deepseek-v4-flash","input":"hello","max_output_tokens":256000,"stream":false}`)
+func TestResponsesChatFallback_NonOllamaRelay_Untouched(t *testing.T) {
+	official := nonOllamaRelayTestAccount(604)
+	body := []byte(`{"model":"gpt-oss:120b-cloud","input":"hello","max_output_tokens":256000,"stream":false}`)
 	// thinking 不归一化：转换器只认 reasoning_content/reasoning，thinking 被丢弃，
 	// 输出不出现 reasoning item（与不挂钩子的原始路径行为一致）。
-	upstreamJSON := `{"id":"chatcmpl_official","object":"chat.completion","model":"deepseek-v4-flash","choices":[{"index":0,"message":{"role":"assistant","thinking":"abc","content":"final answer"},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":5,"total_tokens":8}}`
+	upstreamJSON := `{"id":"chatcmpl_official","object":"chat.completion","model":"gpt-oss:120b-cloud","choices":[{"index":0,"message":{"role":"assistant","thinking":"abc","content":"final answer"},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":5,"total_tokens":8}}`
 	rec, upstream := runOllamaResponsesChatFallback(t, official, body, upstreamJSON, false)
 	// 请求侧不被 clamp：max_completion_tokens 保持 256000。
 	require.Equal(t, int64(256000), gjson.GetBytes(upstream.lastBody, "max_completion_tokens").Int())
@@ -138,13 +140,13 @@ func TestResponsesChatFallback_OfficialDeepSeek_Untouched(t *testing.T) {
 	require.Equal(t, "final answer", gjson.Get(rec.Body.String(), "output.0.content.0.text").String())
 }
 
-// TestResponsesChatFallback_OllamaGLM_ClampsMaxTokens 验证 D1′ 后非 DeepSeek 模型
-// （glm-5.3-flash）在 ollama host 的 Responses→CC 降级桥上同样被 clamp；reasoning
-// 钩子仍按模型判定，非 DeepSeek 模型不做归一化。
-func TestResponsesChatFallback_OllamaGLM_ClampsMaxTokens(t *testing.T) {
-	account := ollamaUpstreamTestAccount(PlatformDeepseek, 605)
-	body := []byte(`{"model":"glm-5.3-flash","input":"hello","max_output_tokens":256000,"stream":false}`)
-	upstreamJSON := `{"id":"chatcmpl_ollama","object":"chat.completion","model":"glm-5.3-flash","choices":[{"index":0,"message":{"role":"assistant","thinking":"abc","content":"final answer"},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":5,"total_tokens":8}}`
+// TestResponsesChatFallback_OllamaWithoutReasoningCompat_ClampsMaxTokens 验证 D1′ 后其他模型
+// （gpt-oss:20b-cloud）在 ollama host 的 Responses→CC 降级桥上同样被 clamp；reasoning
+// 钩子未显式启用时不做归一化。
+func TestResponsesChatFallback_OllamaWithoutReasoningCompat_ClampsMaxTokens(t *testing.T) {
+	account := ollamaUpstreamTestAccount(PlatformOpenAI, 605)
+	body := []byte(`{"model":"gpt-oss:20b-cloud","input":"hello","max_output_tokens":256000,"stream":false}`)
+	upstreamJSON := `{"id":"chatcmpl_ollama","object":"chat.completion","model":"gpt-oss:20b-cloud","choices":[{"index":0,"message":{"role":"assistant","thinking":"abc","content":"final answer"},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":5,"total_tokens":8}}`
 	rec, upstream := runOllamaResponsesChatFallback(t, account, body, upstreamJSON, false)
 	require.Equal(t, int64(65535), gjson.GetBytes(upstream.lastBody, "max_completion_tokens").Int())
 	require.NotContains(t, rec.Body.String(), `"type":"reasoning"`)

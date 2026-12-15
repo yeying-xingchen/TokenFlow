@@ -60,10 +60,10 @@ func TestForwardAsAnthropicNativeBridgeRecordsActualPathAndModel(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	upstream := &httpUpstreamRecorder{err: errors.New("stop after capture")}
 	svc := &OpenAIGatewayService{cfg: rawChatCompletionsTestConfig(), httpUpstream: upstream}
-	account := adaptiveProtocolTestAccount(PlatformDeepseek, map[string]any{
+	account := adaptiveProtocolTestAccount(PlatformOllamaCloud, map[string]any{
 		APIProtocolAnthropic: "http://anthropic.example",
 	})
-	body := []byte(`{"model":"deepseek-chat","max_tokens":32,"messages":[{"role":"user","content":"hello"}],"stream":false}`)
+	body := []byte(`{"model":"gpt-oss:120b-cloud","max_tokens":32,"messages":[{"role":"user","content":"hello"}],"stream":false}`)
 	recorder := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(recorder)
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", bytes.NewReader(body))
@@ -75,7 +75,7 @@ func TestForwardAsAnthropicNativeBridgeRecordsActualPathAndModel(t *testing.T) {
 	require.Equal(t, "http://anthropic.example/v1/messages", upstream.lastReq.URL.String())
 
 	require.Equal(t, "/v1/messages", GetOpsUpstreamEndpoint(c))
-	require.Equal(t, normalizeOpenAIModelForUpstream(account, "deepseek-chat"), c.GetString(OpsUpstreamModelKey))
+	require.Equal(t, "gpt-oss:120b-cloud", c.GetString(OpsUpstreamModelKey))
 }
 
 // 固定 chat_completions 协议的 Messages 入站回退桥：端点由共享 CC 管线记录为
@@ -88,18 +88,18 @@ func TestForwardAsAnthropicRawCCBridgeRecordsMappedModel(t *testing.T) {
 	// adaptive 账号的 /v1/messages 永远直通原生 Anthropic 端点。
 	account := &Account{
 		ID:          702,
-		Name:        "cc-only-cn",
-		Platform:    PlatformDeepseek,
+		Name:        "cc-only",
+		Platform:    PlatformOllamaCloud,
 		Type:        AccountTypeAPIKey,
 		Concurrency: 1,
 		Credentials: map[string]any{
-			"api_key":      "sk-test",
-			"api_protocol": APIProtocolChatCompletions,
-			"account_mode": AccountModePayG,
-			"base_url":     "http://chat.example",
+			"api_key":       "sk-test",
+			"api_protocol":  APIProtocolChatCompletions,
+			"model_mapping": map[string]any{"public-alias": "gpt-oss:120b-cloud"},
+			"base_url":      "http://chat.example",
 		},
 	}
-	body := []byte(`{"model":"deepseek-chat","max_tokens":32,"messages":[{"role":"user","content":"hello"}],"stream":false}`)
+	body := []byte(`{"model":"public-alias","max_tokens":32,"messages":[{"role":"user","content":"hello"}],"stream":false}`)
 	recorder := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(recorder)
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", bytes.NewReader(body))
@@ -111,5 +111,5 @@ func TestForwardAsAnthropicRawCCBridgeRecordsMappedModel(t *testing.T) {
 	require.Equal(t, "http://chat.example/v1/chat/completions", upstream.lastReq.URL.String())
 
 	require.Equal(t, "/v1/chat/completions", GetActualOpenAIUpstreamEndpoint(c))
-	require.Equal(t, normalizeOpenAIModelForUpstream(account, "deepseek-chat"), c.GetString(OpsUpstreamModelKey))
+	require.Equal(t, "gpt-oss:120b-cloud", c.GetString(OpsUpstreamModelKey))
 }

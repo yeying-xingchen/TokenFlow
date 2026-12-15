@@ -71,8 +71,6 @@ func TestGatewayRoutesRejectConflictingFieldsCoversGatewayRoutes(t *testing.T) {
 		{"/v1/images/generations", `{` + duplicate + `}`},
 		{"/v1/videos/generations", `{` + duplicate + `}`},
 		{"/v1/systemone", `{` + duplicate + `}`},
-		{"/v1/contents/generations/tasks", `{` + duplicate + `}`},
-		{"/api/v3/contents/generations/tasks", `{` + duplicate + `}`},
 		{"/v1/live", `{"sdp":"v=0","session":{"model":"gpt-live-a","model":"gpt-live-b"}}`},
 		{"/backend-api/codex/responses", `{` + duplicate + `}`},
 		{"/backend-api/codex/realtime/calls", `{"sdp":"v=0","session":{"model":"gpt-live-a","model":"gpt-live-b"}}`},

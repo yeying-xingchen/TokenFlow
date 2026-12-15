@@ -64,6 +64,9 @@ func (s *GatewayService) DiagnoseModelAvailabilityForPlatform(
 		return ModelAvailabilityDiagnosis{HasAccountsInPool: true, HasModelSupport: true}
 	}
 	requestedModel = strings.TrimSpace(requestedModel)
+	if !publicModelAllowed(platform, requestedModel, "") {
+		return ModelAvailabilityDiagnosis{HasAccountsInPool: true}
+	}
 	if requestedModel == "" {
 		// No model specified — cannot decide model_not_found. Caller falls back to 503.
 		return ModelAvailabilityDiagnosis{HasAccountsInPool: true, HasModelSupport: true}
@@ -135,6 +138,9 @@ func (s *GatewayService) DiagnoseModelAvailabilityForPlatform(
 		// the pool-level hint must be omitted rather than inflated by a cooling peer.
 		hasUncooledCandidate := false
 		for i := range accounts {
+			if accounts[i].IsCNProvider() {
+				continue
+			}
 			if useMixed && accounts[i].Platform == PlatformAntigravity && !accounts[i].IsMixedSchedulingEnabled() {
 				continue
 			}

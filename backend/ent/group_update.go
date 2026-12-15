@@ -1009,6 +1009,20 @@ func (_u *GroupUpdate) SetNillableAllowLive(v *bool) *GroupUpdate {
 	return _u
 }
 
+// SetCodexTicketEnabled sets the "codex_ticket_enabled" field.
+func (_u *GroupUpdate) SetCodexTicketEnabled(v bool) *GroupUpdate {
+	_u.mutation.SetCodexTicketEnabled(v)
+	return _u
+}
+
+// SetNillableCodexTicketEnabled sets the "codex_ticket_enabled" field if the given value is not nil.
+func (_u *GroupUpdate) SetNillableCodexTicketEnabled(v *bool) *GroupUpdate {
+	if v != nil {
+		_u.SetCodexTicketEnabled(*v)
+	}
+	return _u
+}
+
 // SetForceOpenaiFast sets the "force_openai_fast" field.
 func (_u *GroupUpdate) SetForceOpenaiFast(v bool) *GroupUpdate {
 	_u.mutation.SetForceOpenaiFast(v)
@@ -1897,6 +1911,9 @@ func (_u *GroupUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	}
 	if value, ok := _u.mutation.AllowLive(); ok {
 		_spec.SetField(group.FieldAllowLive, field.TypeBool, value)
+	}
+	if value, ok := _u.mutation.CodexTicketEnabled(); ok {
+		_spec.SetField(group.FieldCodexTicketEnabled, field.TypeBool, value)
 	}
 	if value, ok := _u.mutation.ForceOpenaiFast(); ok {
 		_spec.SetField(group.FieldForceOpenaiFast, field.TypeBool, value)
@@ -3246,6 +3263,20 @@ func (_u *GroupUpdateOne) SetNillableAllowLive(v *bool) *GroupUpdateOne {
 	return _u
 }
 
+// SetCodexTicketEnabled sets the "codex_ticket_enabled" field.
+func (_u *GroupUpdateOne) SetCodexTicketEnabled(v bool) *GroupUpdateOne {
+	_u.mutation.SetCodexTicketEnabled(v)
+	return _u
+}
+
+// SetNillableCodexTicketEnabled sets the "codex_ticket_enabled" field if the given value is not nil.
+func (_u *GroupUpdateOne) SetNillableCodexTicketEnabled(v *bool) *GroupUpdateOne {
+	if v != nil {
+		_u.SetCodexTicketEnabled(*v)
+	}
+	return _u
+}
+
 // SetForceOpenaiFast sets the "force_openai_fast" field.
 func (_u *GroupUpdateOne) SetForceOpenaiFast(v bool) *GroupUpdateOne {
 	_u.mutation.SetForceOpenaiFast(v)
@@ -4164,6 +4195,9 @@ func (_u *GroupUpdateOne) sqlSave(ctx context.Context) (_node *Group, err error)
 	}
 	if value, ok := _u.mutation.AllowLive(); ok {
 		_spec.SetField(group.FieldAllowLive, field.TypeBool, value)
+	}
+	if value, ok := _u.mutation.CodexTicketEnabled(); ok {
+		_spec.SetField(group.FieldCodexTicketEnabled, field.TypeBool, value)
 	}
 	if value, ok := _u.mutation.ForceOpenaiFast(); ok {
 		_spec.SetField(group.FieldForceOpenaiFast, field.TypeBool, value)

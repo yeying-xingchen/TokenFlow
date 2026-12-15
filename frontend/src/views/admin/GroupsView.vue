@@ -124,10 +124,15 @@
           default-sort-order="asc"
           @sort="handleSort"
         >
-          <template #cell-name="{ value }">
+          <template #cell-name="{ value, row }">
             <span class="font-medium text-gray-900 dark:text-white">{{
               value
             }}</span>
+            <span
+              v-if="!authStore.isSimpleMode && row.platform === 'openai' && row.codex_ticket_enabled"
+              class="ml-2 inline-flex rounded-full bg-primary-50 px-2 py-0.5 text-xs font-medium text-primary-700 dark:bg-primary-900/30 dark:text-primary-300"
+              :title="t('admin.groups.codexTicket.hint')"
+            >{{ t('admin.groups.codexTicket.label') }}</span>
           </template>
 
           <template #cell-id="{ value }">
@@ -384,6 +389,7 @@
           <template #cell-actions="{ row }">
             <div class="flex items-center gap-1">
               <button
+                v-if="!isRetiredPlatform(row.platform)"
                 @click="handleEdit(row)"
                 class="flex flex-col items-center gap-0.5 rounded-lg p-1.5 text-gray-500 transition-colors hover:bg-gray-100 hover:text-primary-600 dark:hover:bg-dark-700 dark:hover:text-primary-400"
               >
@@ -391,7 +397,7 @@
                 <span class="text-xs">{{ t("common.edit") }}</span>
               </button>
               <button
-                v-if="!authStore.isSimpleMode"
+                v-if="!authStore.isSimpleMode && !isRetiredPlatform(row.platform)"
                 data-testid="group-duplicate"
                 :title="
                   duplicatingGroupIds.has(row.id)
@@ -1562,6 +1568,12 @@
             {{ t("admin.groups.openaiFast.freeHint") }}
           </p>
         </div>
+
+        <CodexTicketField
+          v-if="createForm.platform === 'openai'"
+          v-model="createForm.codex_ticket_enabled"
+          data-testid="create-codex-ticket"
+        />
 
         <!-- Codex Live 开关（OpenAI 与 Composite 平台） -->
         <div
@@ -3169,6 +3181,12 @@
           </p>
         </div>
 
+        <CodexTicketField
+          v-if="editForm.platform === 'openai'"
+          v-model="editForm.codex_ticket_enabled"
+          data-testid="edit-codex-ticket"
+        />
+
         <!-- Codex Live 开关（OpenAI 与 Composite 平台） -->
         <div
           v-if="supportsLivePlatform(editForm.platform)"
@@ -3915,6 +3933,7 @@
                           type="button"
                           class="rounded p-1.5 text-gray-500 hover:bg-gray-100 hover:text-primary-600 dark:hover:bg-dark-700 dark:hover:text-primary-400"
                           :title="t('common.edit')"
+                          v-if="!isRetiredPlatform(route.target_platform)"
                           @click="editCompositeRoute(route)"
                         >
                           <Icon name="edit" size="sm" />
@@ -4192,6 +4211,7 @@
 </template>
 
 <script setup lang="ts">
+import { isRetiredModel, isRetiredPlatform } from "@/constants/retiredModels";
 import { ref, reactive, computed, onMounted, onUnmounted, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useAppStore } from "@/stores/app";
@@ -4234,6 +4254,7 @@ import GroupRPMOverridesModal from "@/components/admin/group/GroupRPMOverridesMo
 import GroupCapacityBadge from "@/components/common/GroupCapacityBadge.vue";
 import ReasoningEffortPolicyFields from "@/components/admin/group/ReasoningEffortPolicyFields.vue";
 import CodexManifestAccountsField from "@/components/admin/group/CodexManifestAccountsField.vue";
+import CodexTicketField from "@/components/admin/group/CodexTicketField.vue";
 import PricingEntryCard from "@/components/admin/channel/PricingEntryCard.vue";
 import type { PricingFormEntry } from "@/components/admin/channel/types";
 import {
@@ -4677,7 +4698,7 @@ const invalidRequestFallbackOptionsForEdit = computed(() => {
 });
 
 const canCopyAccountsFromGroup = (targetPlatform: GroupPlatform, sourcePlatform: GroupPlatform) =>
-  targetPlatform === "composite" || sourcePlatform === targetPlatform;
+  !isRetiredPlatform(sourcePlatform) && (targetPlatform === "composite" || sourcePlatform === targetPlatform);
 
 const copyAccountsGroupLabel = (g: AdminGroup) => {
   const count = g.account_count || 0;
@@ -4885,6 +4906,7 @@ const createForm = reactive({
   weekly_limit_usd: null as number | null,
   monthly_limit_usd: null as number | null,
   long_context_pricing_enabled: true,
+  codex_ticket_enabled: false,
   force_openai_fast: false,
   force_openai_ultrafast: false,
   free_openai_fast: false,
@@ -5253,6 +5275,7 @@ const editForm = reactive({
   weekly_limit_usd: null as number | null,
   monthly_limit_usd: null as number | null,
   long_context_pricing_enabled: true,
+  codex_ticket_enabled: false,
   force_openai_fast: false,
   force_openai_ultrafast: false,
   free_openai_fast: false,
@@ -5746,6 +5769,7 @@ const closeCreateModal = () => {
   createForm.video_price_1080p = null;
   createForm.video_model_prices = createVideoModelPricesForm();
   createForm.long_context_pricing_enabled = true;
+  createForm.codex_ticket_enabled = false;
   createForm.force_openai_fast = false;
   createForm.force_openai_ultrafast = false;
   createForm.free_openai_fast = false;
@@ -6026,6 +6050,7 @@ const handleEdit = async (group: AdminGroup) => {
   editForm.monthly_limit_usd = group.monthly_limit_usd;
   editForm.long_context_pricing_enabled =
     group.long_context_pricing_enabled ?? true;
+  editForm.codex_ticket_enabled = group.codex_ticket_enabled ?? false;
   editForm.force_openai_fast = group.force_openai_fast ?? false;
   editForm.force_openai_ultrafast = group.force_openai_ultrafast ?? false;
   editForm.free_openai_fast = group.free_openai_fast ?? false;
@@ -6163,6 +6188,7 @@ const closeEditModal = () => {
   editForm.video_price_1080p = null;
   editForm.video_model_prices = createVideoModelPricesForm();
   editForm.long_context_pricing_enabled = true;
+  editForm.codex_ticket_enabled = false;
   editForm.force_openai_fast = false;
   editForm.force_openai_ultrafast = false;
   editForm.free_openai_fast = false;
@@ -6529,6 +6555,10 @@ const saveCompositeRoute = async () => {
     appStore.showError(t("admin.groups.compositeRoutes.publicModelRequired"));
     return;
   }
+  if (isRetiredModel(compositeRouteForm.public_model) || isRetiredModel(compositeRouteForm.upstream_model)) {
+    appStore.showError(t("admin.groups.modelAllowlist.errors.retired"));
+    return;
+  }
   compositeRouteSaving.value = true;
   try {
     const payload = toCompositeRouteInput();
@@ -6668,6 +6698,9 @@ watch(
     if (!supportsMessagesDispatchPlatform(newVal)) {
       resetMessagesDispatchFormState(createForm);
     }
+    if (newVal !== "openai") {
+      createForm.codex_ticket_enabled = false;
+    }
     if (!supportsLivePlatform(newVal)) {
       createForm.allow_live = false;
     }
@@ -6725,6 +6758,9 @@ watch(
     }
     if (!supportsMessagesDispatchPlatform(newVal)) {
       resetMessagesDispatchFormState(editForm);
+    }
+    if (newVal !== "openai") {
+      editForm.codex_ticket_enabled = false;
     }
     if (!supportsLivePlatform(newVal)) {
       editForm.allow_live = false;

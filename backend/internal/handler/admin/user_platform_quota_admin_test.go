@@ -122,7 +122,7 @@ func TestUpdateUserPlatformQuotas_Success(t *testing.T) {
 			t.Errorf("platform %q has no configured limit and must not be upserted", r.Platform)
 		}
 	}
-	// 缓存失效：按全部允许平台统一失效（含 kimi/zhipu/deepseek）。
+	// 缓存失效：按全部允许平台统一失效。
 	if len(cache.deleteCalls) != len(service.AllowedQuotaPlatforms) {
 		t.Errorf("expected %d cache delete calls, got %d: %+v", len(service.AllowedQuotaPlatforms), len(cache.deleteCalls), cache.deleteCalls)
 	}

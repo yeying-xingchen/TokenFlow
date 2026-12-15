@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -2150,18 +2151,13 @@ func (s *RateLimitService) UpdateSessionWindow(ctx context.Context, account *Acc
 		slog.Info("account_session_window_initialized", "account_id", account.ID, "window_start", start, "window_end", end, "status", status)
 	}
 
-	// 5h 窗口重置时清除上个 5h 窗口的 utilization。周窗口有自己的重置时间，
-	// 只清除已经过期的周读数（见 rolloverPassiveUsageClears）。
+	var clears map[string]any
 	if windowEnd != nil && needInitWindow {
-		_ = s.accountRepo.UpdateExtra(ctx, account.ID, rolloverPassiveUsageClears(account.Extra, time.Now()))
+		clears = rolloverPassiveUsageClears(account.Extra, time.Now())
 	}
-
-	if err := s.accountRepo.UpdateSessionWindow(ctx, account.ID, windowStart, windowEnd, status); err != nil {
-		slog.Warn("session_window_update_failed", "account_id", account.ID, "error", err)
-	}
-
-	// 被动采样：从响应头收集 5h + 7d + 7d_oi utilization，合并为一次 DB 写入
-	s.samplePassiveUsageFromHeaders(ctx, account, headers)
+	sample, fableUtil := passiveUsageFromHeaders(headers)
+	s.persistSessionWindow(ctx, account.ID, windowStart, windowEnd, status, clears, sample)
+	s.recoverSampledFableLimit(ctx, account, headers, fableUtil)
 
 	// 如果状态为allowed且之前有限流，说明窗口已重置，清除限流状态
 	if status == "allowed" && account.IsRateLimited() {
@@ -2169,6 +2165,34 @@ func (s *RateLimitService) UpdateSessionWindow(ctx context.Context, account *Acc
 			slog.Warn("rate_limit_clear_failed", "account_id", account.ID, "error", err)
 		}
 	}
+}
+
+// Repositories supporting an atomic merge avoid two or three SQL writes and
+// publishing an intermediate, cleared snapshot on the path to the first token.
+type sessionWindowSampleWriter interface {
+	UpdateSessionWindowWithUsage(ctx context.Context, id int64, start, end *time.Time, status string, usage map[string]any) error
+}
+
+func (s *RateLimitService) persistSessionWindow(ctx context.Context, id int64, start, end *time.Time, status string, clears, sample map[string]any) {
+	if writer, ok := s.accountRepo.(sessionWindowSampleWriter); ok && (len(sample) != 0 || len(clears) != 0) {
+		// The latest header values take precedence over rollover clears.
+		for key := range clears {
+			if _, present := sample[key]; !present {
+				sample[key] = nil
+			}
+		}
+		if err := writer.UpdateSessionWindowWithUsage(ctx, id, start, end, status, sample); err != nil {
+			slog.Warn("session_window_sample_update_failed", "account_id", id, "error", err)
+		}
+		return
+	}
+	if len(clears) != 0 {
+		_ = s.accountRepo.UpdateExtra(ctx, id, clears)
+	}
+	if err := s.accountRepo.UpdateSessionWindow(ctx, id, start, end, status); err != nil {
+		slog.Warn("session_window_update_failed", "account_id", id, "error", err)
+	}
+	s.storePassiveUsage(ctx, id, sample)
 }
 
 // passiveWeeklyUsageWindows lists the sampled weekly windows as utilization/reset Extra keys.
@@ -2204,16 +2228,31 @@ func rolloverPassiveUsageClears(extra map[string]any, now time.Time) map[string]
 // samplePassiveUsageFromHeaders 从 Anthropic 响应头收集 5h/7d/7d_oi 的
 // utilization 与 reset 被动采样数据，合并为一次 Extra 写入。无数据时不写。
 func (s *RateLimitService) samplePassiveUsageFromHeaders(ctx context.Context, account *Account, headers http.Header) {
+	sample, fableUtil := passiveUsageFromHeaders(headers)
+	if len(sample) == 0 {
+		return
+	}
+	s.storePassiveUsage(ctx, account.ID, sample)
+	s.recoverSampledFableLimit(ctx, account, headers, fableUtil)
+}
+
+func passiveUsageFromHeaders(headers http.Header) (map[string]any, *float64) {
 	extraUpdates := make(map[string]any, 6)
+	// ParseFloat also accepts NaN and infinity. Neither is JSON; a malformed
+	// utilization must not prevent a valid window/status update.
+	parseUtil := func(value string) (float64, bool) {
+		u, err := strconv.ParseFloat(value, 64)
+		return u, err == nil && !math.IsNaN(u) && !math.IsInf(u, 0)
+	}
 	// 5h utilization（0-1 小数），供 estimateSetupTokenUsage 使用
 	if utilStr := headers.Get("anthropic-ratelimit-unified-5h-utilization"); utilStr != "" {
-		if util, err := strconv.ParseFloat(utilStr, 64); err == nil {
+		if util, ok := parseUtil(utilStr); ok {
 			extraUpdates["session_window_utilization"] = util
 		}
 	}
 	// 7d utilization（0-1 小数）
 	if utilStr := headers.Get("anthropic-ratelimit-unified-7d-utilization"); utilStr != "" {
-		if util, err := strconv.ParseFloat(utilStr, 64); err == nil {
+		if util, ok := parseUtil(utilStr); ok {
 			extraUpdates["passive_usage_7d_utilization"] = util
 		}
 	}
@@ -2229,7 +2268,7 @@ func (s *RateLimitService) samplePassiveUsageFromHeaders(ctx context.Context, ac
 	// 7d_oi (Fable 专属 7d 窗口) utilization（0-1 小数）
 	var fableUtil *float64
 	if utilStr := headers.Get("anthropic-ratelimit-unified-7d_oi-utilization"); utilStr != "" {
-		if util, err := strconv.ParseFloat(utilStr, 64); err == nil {
+		if util, ok := parseUtil(utilStr); ok {
 			extraUpdates["passive_usage_7d_oi_utilization"] = util
 			fableUtil = &util
 		}
@@ -2245,11 +2284,19 @@ func (s *RateLimitService) samplePassiveUsageFromHeaders(ctx context.Context, ac
 	}
 	if len(extraUpdates) > 0 {
 		extraUpdates["passive_usage_sampled_at"] = time.Now().UTC().Format(time.RFC3339)
-		if err := s.accountRepo.UpdateExtra(ctx, account.ID, extraUpdates); err != nil {
-			slog.Warn("passive_usage_update_failed", "account_id", account.ID, "error", err)
+	}
+	return extraUpdates, fableUtil
+}
+
+func (s *RateLimitService) storePassiveUsage(ctx context.Context, id int64, sample map[string]any) {
+	if len(sample) != 0 {
+		if err := s.accountRepo.UpdateExtra(ctx, id, sample); err != nil {
+			slog.Warn("passive_usage_update_failed", "account_id", id, "error", err)
 		}
 	}
+}
 
+func (s *RateLimitService) recoverSampledFableLimit(ctx context.Context, account *Account, headers http.Header, fableUtil *float64) {
 	// 上游已明确回报 7d_oi 用量回落到耗尽线以下（额度重置或窗口滚动）时，
 	// 撤销此前窗口耗尽写入的模型级限流，避免重置卡生效后仍被本地拦到原
 	// rate_limit_reset_at 才解封。窗口仍处于 rejected/exceeded 时不撤销。

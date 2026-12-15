@@ -1,4 +1,5 @@
 import { buildGatewayUrl } from './client'
+import { isAvailableModel, isRetiredPlatform } from '@/constants/retiredModels'
 
 export type BatchImageStatus =
   | 'queued'
@@ -184,7 +185,11 @@ export async function listBatchImageModels(apiKey: string): Promise<BatchImageMo
     headers: authHeaders(apiKey),
   })
   if (!response.ok) throw await parseBatchImageError(response)
-  return response.json()
+  const result: BatchImageModelsResponse = await response.json()
+  return {
+    ...result,
+    data: (result.data ?? []).filter(model => !isRetiredPlatform(model.provider) && isAvailableModel(model.id)),
+  }
 }
 
 export async function listBatchImageItems(

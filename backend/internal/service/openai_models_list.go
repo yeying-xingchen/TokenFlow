@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/Wei-Shaw/sub2api/internal/domain"
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 )
 
@@ -19,6 +20,9 @@ import (
 func (s *OpenAIGatewayService) FetchOpenAIModelsList(ctx context.Context, account *Account) (*OpenAIModelsResponse, error) {
 	if s == nil || account == nil {
 		return nil, infraerrors.New(http.StatusInternalServerError, "OPENAI_MODELS_ACCOUNT_REQUIRED", "OpenAI account is required")
+	}
+	if account.IsCNProvider() {
+		return nil, errRetiredPlatform
 	}
 	credentialAccount, err := resolveCredentialAccount(ctx, s.accountRepo, account)
 	if err != nil {
@@ -122,7 +126,7 @@ func standardOpenAIModelsBody(body []byte, fromManifest bool) ([]byte, error) {
 			return nil, fmt.Errorf("model entry has no valid %s", idField)
 		}
 		id = strings.TrimSpace(id)
-		if _, ok := seen[id]; ok || strings.Contains(id, "*") {
+		if _, ok := seen[id]; ok || strings.Contains(id, "*") || domain.IsRetiredModel(id) {
 			continue
 		}
 		seen[id] = struct{}{}

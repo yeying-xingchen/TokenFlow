@@ -1538,6 +1538,9 @@ func (s *GatewayService) listModelCatalogAccounts(ctx context.Context, groupID *
 }
 
 func (s *GatewayService) GetAvailableModels(ctx context.Context, groupID *int64, platform string) []string {
+	if domain.IsCNProviderPlatform(strings.ToLower(strings.TrimSpace(platform))) {
+		return nil
+	}
 	cacheKey := modelsListCacheKey(groupID, platform)
 	if s.modelsListCache != nil {
 		if cached, found := s.modelsListCache.Get(cacheKey); found {
@@ -1571,28 +1574,35 @@ func (s *GatewayService) GetAvailableModels(ctx context.Context, groupID *int64,
 	// Collect unique models from all accounts
 	modelSet := make(map[string]struct{})
 	hasAnyMapping := false
+	hasUnmapped := false
 
 	for _, acc := range accounts {
+		if domain.IsCNProviderPlatform(strings.ToLower(strings.TrimSpace(acc.Platform))) {
+			continue
+		}
 		// Default passthrough accepts models independently of model_mapping, so a
 		// stale mapping on a passthrough account must not narrow the public list.
 		// Treat it like an unmapped account: skip its mapping here and let
 		// supplementUnmappedOpenAIModels contribute the default set. Mappings on
 		// the ordinary accounts in the same group still count.
 		if platform == PlatformOpenAI && acc.IsOpenAIPassthroughEnabled() && !acc.IsOpenAIPassthroughModelFilterEnabled() {
+			hasUnmapped = true
 			continue
 		}
 
 		mapping := acc.GetModelMapping()
 		if len(mapping) > 0 {
-			for model := range mapping {
+			for model, mapped := range mapping {
 				// Accounts pulled in through mixed scheduling only contribute the
 				// models that belong to the listing platform (e.g. an antigravity
 				// account's claude-* mappings must not surface on a gemini group).
 				if platform != "" && acc.Platform != platform && !mixedListingModelAllowed(platform, model) {
 					continue
 				}
-				modelSet[model] = struct{}{}
 				hasAnyMapping = true
+				if publicModelAllowed(acc.Platform, model, mapped) {
+					modelSet[model] = struct{}{}
+				}
 			}
 		} else if acc.IsOllamaCloud() {
 			// ollama_cloud 空 mapping：extra.allowed_models 清单即公开模型
@@ -1601,12 +1611,20 @@ func (s *GatewayService) GetAvailableModels(ctx context.Context, groupID *int64,
 			if allowed := ollamaCloudOutboundModelNames(&acc); len(allowed) > 0 {
 				hasAnyMapping = true
 				for _, model := range allowed {
+					if domain.IsRetiredModel(model) {
+						continue
+					}
 					modelSet[model] = struct{}{}
 				}
 			}
+		} else {
+			hasUnmapped = true
 		}
 	}
 
+	if len(modelSet) == 0 && hasUnmapped {
+		hasAnyMapping = false
+	}
 	// If no account has model_mapping, return nil (use default)
 	if !hasAnyMapping && platform == PlatformOpenAI {
 		models := filterRetiredOpenAIModelIDs(accounts, openai.DefaultModelIDs())
@@ -1632,11 +1650,10 @@ func (s *GatewayService) GetAvailableModels(ctx context.Context, groupID *int64,
 	if platform == PlatformOpenAI {
 		models = supplementUnmappedOpenAIModels(accounts, models)
 		models = filterRetiredOpenAIModelIDs(accounts, models)
-		// nil means "use defaults" to listing callers; an empty filtered catalog
-		// must remain authoritative instead of resurrecting retired defaults.
-		if len(models) == 0 {
-			return models
-		}
+	}
+	// cloneStringSlice turns an empty list into nil, which means use defaults.
+	if len(models) == 0 {
+		return models
 	}
 
 	if s.modelsListCache != nil {
@@ -1669,7 +1686,7 @@ func compositeOwnershipQueryPlatforms() []string {
 // （既有语义）；>1 → Matched=true + CandidatePlatforms（去重升序）的池。
 func (s *GatewayService) resolveCompositeModelOwnership(ctx context.Context, groupID int64, model string) (CompositeModelOwnership, error) {
 	model = strings.TrimSpace(model)
-	if s == nil || s.accountRepo == nil || groupID <= 0 || model == "" {
+	if s == nil || s.accountRepo == nil || groupID <= 0 || model == "" || domain.IsRetiredModel(model) {
 		return CompositeModelOwnership{}, nil
 	}
 
@@ -1748,14 +1765,6 @@ func cloneCompositeModelOwnership(ownership CompositeModelOwnership) CompositeMo
 	return ownership
 }
 
-func explicitModelMappingClaims(account Account, model string) bool {
-	if account.Credentials == nil || model == "" {
-		return false
-	}
-	mapped, ok := stringMappingFromRaw(account.Credentials["model_mapping"])[model]
-	return ok && strings.TrimSpace(mapped) != ""
-}
-
 // GetCompositeRouteModels returns public IDs from enabled exact composite routes.
 func (s *GatewayService) GetCompositeRouteModels(ctx context.Context, groupID *int64, endpoint string, includeSystemOne bool) ([]string, error) {
 	if s == nil || s.compositeResolver == nil || groupID == nil {
@@ -1786,7 +1795,7 @@ func (s *GatewayService) GetSchedulablePlatforms(ctx context.Context, groupID *i
 
 	for _, acc := range accounts {
 		platform := strings.TrimSpace(acc.Platform)
-		if platform != "" {
+		if platform != "" && !domain.IsCNProviderPlatform(strings.ToLower(platform)) {
 			platforms[platform] = struct{}{}
 		}
 	}

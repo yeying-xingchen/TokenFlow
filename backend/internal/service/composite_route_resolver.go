@@ -3,13 +3,14 @@ package service
 import (
 	"context"
 	"fmt"
-	"sort"
 	"strings"
 
 	"github.com/Wei-Shaw/sub2api/internal/domain"
 )
 
 const (
+	CompositeRouteReasonRetired = "model is no longer available"
+
 	// CompositeRouteReasonAmbiguous marks a model whose explicit account
 	// mappings span several provider platforms.
 	CompositeRouteReasonAmbiguous = "model is exposed by multiple provider platforms"
@@ -60,6 +61,7 @@ func (r *CompositeRouteResolver) ListExactPublicModels(ctx context.Context, grou
 	models := make([]string, 0, len(routes))
 	for _, route := range routes {
 		if route.Enabled && route.MatchType == CompositeRouteMatchExact &&
+			publicModelAllowed(route.TargetPlatform, route.PublicModel, route.UpstreamModel) &&
 			(endpoint == "" || normalizeCompositeRouteEndpoint(route.Endpoint) == CompositeRouteEndpointAny || normalizeCompositeRouteEndpoint(route.Endpoint) == endpoint) {
 			if model := strings.TrimSpace(route.PublicModel); model != "" {
 				models = append(models, model)
@@ -106,6 +108,10 @@ func (r *CompositeRouteResolver) Resolve(ctx context.Context, groupID int64, mod
 		decision.Reason = "model is required"
 		return decision, nil
 	}
+	if domain.IsRetiredModel(model) {
+		decision.Reason = CompositeRouteReasonRetired
+		return decision, nil
+	}
 
 	if r != nil && r.repo != nil && groupID > 0 {
 		routes, err := r.repo.ListByGroup(ctx, groupID, false)
@@ -114,6 +120,11 @@ func (r *CompositeRouteResolver) Resolve(ctx context.Context, groupID int64, mod
 		}
 		if route, ok := matchCompositeRoute(routes, model, endpoint); ok {
 			upstreamModel := strings.TrimSpace(route.UpstreamModel)
+			// An explicit retired route must not fall through to a different provider.
+			if domain.IsCNProviderPlatform(route.TargetPlatform) || domain.IsRetiredModel(upstreamModel) {
+				decision.Reason = CompositeRouteReasonRetired
+				return decision, nil
+			}
 			if upstreamModel == "" {
 				upstreamModel = model
 			}
@@ -138,7 +149,7 @@ func (r *CompositeRouteResolver) Resolve(ctx context.Context, groupID int64, mod
 			if _, detectable := DetectModelPlatform(model); !detectable {
 				return decision, fmt.Errorf("resolve account model ownership: %w", err)
 			}
-		} else if len(normalizeCompositeCandidatePlatforms(ownership.CandidatePlatforms)) > 1 {
+		} else if candidates := normalizeCompositeCandidatePlatforms(ownership.CandidatePlatforms); len(candidates) > 1 {
 			// 稳定候选池：同一公开模型由多个平台同时提供。Matched=true 且
 			// TargetPlatform 为空，不回退 generic/detector，也不在此猜单平台；
 			// 选择期由统一 OpenAI 兼容 selector 按既有 priority/load/sticky 决定。
@@ -147,7 +158,7 @@ func (r *CompositeRouteResolver) Resolve(ctx context.Context, groupID int64, mod
 				Source:                CompositeRouteSourceAccountPool,
 				GroupID:               groupID,
 				PublicModel:           model,
-				CandidatePlatforms:    normalizeCompositeCandidatePlatforms(ownership.CandidatePlatforms),
+				CandidatePlatforms:    candidates,
 				Endpoint:              endpoint,
 				RequiredClaimStrength: ownership.RequiredClaimStrength,
 			}, nil
@@ -206,7 +217,24 @@ func matchCompositeRoute(routes []CompositeModelRoute, model, endpoint string) (
 		endpointWeight int
 		prefixLen      int
 	}
-	candidates := make([]candidate, 0, len(routes))
+	// Only the winning route is needed. Keep the first on a full tie, just
+	// as the previous stable sort did, without copying the whole route table.
+	better := func(a, b candidate) bool {
+		if a.matchStrength != b.matchStrength {
+			return a.matchStrength > b.matchStrength
+		}
+		if a.endpointWeight != b.endpointWeight {
+			return a.endpointWeight > b.endpointWeight
+		}
+		if a.prefixLen != b.prefixLen {
+			return a.prefixLen > b.prefixLen
+		}
+		if a.route.Priority != b.route.Priority {
+			return a.route.Priority < b.route.Priority
+		}
+		return a.route.ID < b.route.ID
+	}
+	var best candidate
 	for _, route := range routes {
 		route.Endpoint = normalizeCompositeRouteEndpoint(route.Endpoint)
 		if route.Endpoint != endpoint && route.Endpoint != CompositeRouteEndpointAny {
@@ -238,32 +266,15 @@ func matchCompositeRoute(routes []CompositeModelRoute, model, endpoint string) (
 		if route.Endpoint == endpoint {
 			endpointWeight = 1
 		}
-		candidates = append(candidates, candidate{
+		current := candidate{
 			route:          route,
 			matchStrength:  matchStrength,
 			endpointWeight: endpointWeight,
 			prefixLen:      prefixLen,
-		})
+		}
+		if better(current, best) {
+			best = current
+		}
 	}
-	if len(candidates) == 0 {
-		return CompositeModelRoute{}, false
-	}
-
-	sort.SliceStable(candidates, func(i, j int) bool {
-		a, b := candidates[i], candidates[j]
-		if a.matchStrength != b.matchStrength {
-			return a.matchStrength > b.matchStrength
-		}
-		if a.endpointWeight != b.endpointWeight {
-			return a.endpointWeight > b.endpointWeight
-		}
-		if a.prefixLen != b.prefixLen {
-			return a.prefixLen > b.prefixLen
-		}
-		if a.route.Priority != b.route.Priority {
-			return a.route.Priority < b.route.Priority
-		}
-		return a.route.ID < b.route.ID
-	})
-	return candidates[0].route, true
+	return best.route, best.matchStrength != 0
 }

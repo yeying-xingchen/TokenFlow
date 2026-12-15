@@ -146,8 +146,7 @@ func IsMultiProtocolAPIKeyProvider(platform string) bool {
 var AllowedQuotaPlatforms = domain.ConcretePlatformIDs()
 
 // AllowedSchedulingThresholdPlatforms 是允许设置账号自动停调阈值的平台列表。
-// openai/anthropic/grok 有原生用量窗口；kimi/zhipu/minimax 的 Coding Plan 同样暴露
-// 5h/weekly 滚动窗口，纳入阈值评估。deepseek 为余额型，走余额检测而非阈值。
+// openai/anthropic/grok 有原生用量窗口。
 // OpenCode Go 与 Command Code 的订阅套餐另有月度窗口。
 // ollama_cloud 仅 legacy 账号有 5h/7d 滚动窗口可等 reset；credits 型是月度美元
 // 信用池、没有窗口 reset，评估器候选恒空（见 ollamaCloudThresholdCandidates）。
@@ -155,9 +154,6 @@ var AllowedSchedulingThresholdPlatforms = []string{
 	PlatformOpenAI,
 	PlatformAnthropic,
 	PlatformGrok,
-	PlatformKimi,
-	PlatformZhipu,
-	PlatformMiniMax,
 	PlatformOpenCodeGo,
 	PlatformCommandCode,
 	PlatformOllamaCloud,
