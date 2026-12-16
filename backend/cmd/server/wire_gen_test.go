@@ -87,6 +87,7 @@ func TestProvideCleanup_WithMinimalDependencies_NoPanic(t *testing.T) {
 		&service.SubscriptionService{},
 		oauthSvc,
 		openAIOAuthSvc,
+		nil, // siwcReauth
 		geminiOAuthSvc,
 		antigravityOAuthSvc,
 		nil, // grokOAuth

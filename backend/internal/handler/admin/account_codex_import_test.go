@@ -543,6 +543,37 @@ func TestImportCodexSessionsSameWorkspaceAccountUpdatesAndDifferentUserIsolated(
 	}
 }
 
+func TestImportCodexSessionsSkipExistingReturnsExistingAccountID(t *testing.T) {
+	svc := newCodexImportMemoryAdminService(nil)
+	handler := NewAccountHandler(svc, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	req := CodexSessionImportRequest{SkipDefaultGroupBind: boolPtr(true)}
+	initial, err := handler.importCodexSessions(context.Background(), req, []codexImportEntry{
+		{Index: 1, Value: buildCodexRefreshImportValue(t, "workspace-1", "user-1", "refresh-1")},
+	})
+	if err != nil || initial.Created != 1 {
+		t.Fatalf("initial import = %+v, err = %v", initial, err)
+	}
+
+	updateExisting := false
+	result, err := handler.importCodexSessions(context.Background(), CodexSessionImportRequest{
+		SkipDefaultGroupBind: boolPtr(true), SkipExisting: true, UpdateExisting: &updateExisting,
+	}, []codexImportEntry{
+		{Index: 2, Value: buildCodexRefreshImportValue(t, "workspace-1", "user-1", "refresh-2")},
+	})
+	if err != nil {
+		t.Fatalf("skip existing import error = %v", err)
+	}
+	if result.Created != 0 || result.Updated != 0 || result.Skipped != 1 || result.Failed != 0 {
+		t.Fatalf("result = %+v, want one skipped account", result)
+	}
+	if len(result.Items) != 1 || result.Items[0].AccountID != 100 {
+		t.Fatalf("items = %+v, want existing account ID 100", result.Items)
+	}
+	if len(svc.createdAccounts) != 1 || len(svc.updatedAccounts) != 0 {
+		t.Fatalf("created = %d, updated = %d, skip existing must not write", len(svc.createdAccounts), len(svc.updatedAccounts))
+	}
+}
+
 func TestCodexAccountIndexUpsertReplacesSameAccount(t *testing.T) {
 	legacy := service.Account{
 		ID: 40,

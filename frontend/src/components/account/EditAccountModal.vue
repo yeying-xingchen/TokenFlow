@@ -40,6 +40,13 @@
         <p class="input-hint">{{ t('admin.accounts.notesHint') }}</p>
       </div>
 
+      <SIWCAccountSettings
+        v-if="account.platform === 'openai' && account.type === 'oauth' && !isSparkShadow"
+        v-model:enabled="siwcEnabled"
+        :account-id="account.id"
+        :active="show"
+      />
+
       <!-- API Key fields (only for apikey type) -->
       <div v-if="account.type === 'apikey'" class="space-y-4">
         <div v-if="!isCNApiKeyAccount || editApiProtocol !== 'adaptive'">
@@ -3457,6 +3464,7 @@
 </template>
 
 <script setup lang="ts">
+import SIWCAccountSettings from './SIWCAccountSettings.vue'
 import { addsRetiredMapping, isRetiredPlatform } from '@/constants/retiredModels'
 import { ref, reactive, computed, watch, nextTick, onBeforeUnmount, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -3596,6 +3604,7 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+const siwcEnabled = ref(false)
 const appStore = useAppStore()
 const browserTimeZone = getBrowserTimeZone()
 
@@ -4753,6 +4762,7 @@ const syncFormFromAccount = (newAccount: Account | null) => {
     upstreamBillingAutoProbeEnabled.value && extra?.upstream_billing_rate_sync_enabled === true
 
   // Load OpenAI passthrough toggle (OpenAI OAuth/SetupToken/API Key)
+  siwcEnabled.value = newAccount.platform === 'openai' && newAccount.type === 'oauth' && extra?.openai_siwc === true
   openaiPassthroughEnabled.value = false
   openaiPassthroughModelFilterEnabled.value = false
   openaiFlattenNamespacesEnabled.value = false
@@ -6358,6 +6368,9 @@ const handleSubmit = async () => {
     if (props.account.platform === 'openai' && (props.account.type === 'oauth' || props.account.type === 'setup-token' || props.account.type === 'apikey')) {
       const currentExtra = (props.account.extra as Record<string, unknown>) || {}
       const newExtra: Record<string, unknown> = { ...currentExtra }
+      if (props.account.type === 'oauth' && !isSparkShadow.value) {
+        newExtra.openai_siwc = siwcEnabled.value
+      }
       const hadCodexCLIOnlyEnabled = currentExtra.codex_cli_only === true
       const hadCodexRequestCompression = currentExtra.codex_request_compression === true
       if (props.account.type === 'oauth' || props.account.type === 'setup-token') {

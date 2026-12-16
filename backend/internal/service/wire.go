@@ -3,7 +3,9 @@ package service
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	dbent "github.com/Wei-Shaw/sub2api/ent"
@@ -13,6 +15,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/claude"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/xai"
+	"github.com/Wei-Shaw/sub2api/internal/reauthruntime"
 	"github.com/google/wire"
 	"github.com/redis/go-redis/v9"
 	"go.uber.org/zap"
@@ -112,6 +115,46 @@ func ProvideBatchImageCleanupService(repo BatchImageRepository, accountRepo Acco
 }
 
 // ProvideOpenAIOAuthService creates OpenAIOAuthService with privacy/account enrichment support.
+func ProvideOpenAISIWCReauthService(siwc *OpenAISIWCService, tasks OpenAISIWCReauthTaskRepository, credentialRepo OpenAIReloginCredentialRepository, cfg *config.Config) *OpenAISIWCReauthService {
+	token := os.Getenv("OPENAI_REAUTH_WORKER_TOKEN")
+	baseURL := strings.TrimSpace(os.Getenv("SUB2API_BASE_URL"))
+	if baseURL == "" && cfg != nil {
+		baseURL = strings.TrimSpace(cfg.Server.FrontendURL)
+	}
+	if baseURL == "" {
+		port := 8080
+		if cfg != nil && cfg.Server.Port > 0 {
+			port = cfg.Server.Port
+		}
+		baseURL = fmt.Sprintf("http://127.0.0.1:%d", port)
+	}
+	worker := reauthruntime.New("data/reauth", "2.29.5", strings.TrimRight(baseURL, "/"), token)
+	return NewOpenAISIWCReauthService(siwc, tasks, credentialRepo, worker, token)
+}
+
+func ProvideOpenAIReloginService(settings SettingRepository, accountRepo AccountRepository, repo OpenAIReloginCredentialRepository, encryptor SecretEncryptor) *OpenAIReloginService {
+	svc := NewOpenAIReloginService(settings)
+	svc.SetCredentialStore(accountRepo, repo, encryptor)
+	return svc
+}
+
+func ProvideOpenAISIWCService(
+	accountRepo AccountRepository,
+	proxyRepo ProxyRepository,
+	oauth *OpenAIOAuthService,
+	repo OpenAISIWCRepository,
+	encryptor SecretEncryptor,
+	gateway *OpenAIGatewayService,
+	adminService AdminService,
+) *OpenAISIWCService {
+	svc := NewOpenAISIWCService(accountRepo, proxyRepo, oauth, repo, encryptor)
+	gateway.SetSIWCService(svc)
+	if admin, ok := adminService.(interface{ SetSIWCService(*OpenAISIWCService) }); ok {
+		admin.SetSIWCService(svc)
+	}
+	return svc
+}
+
 func ProvideOpenAIOAuthService(
 	proxyRepo ProxyRepository,
 	oauthClient OpenAIOAuthClient,
@@ -898,6 +941,9 @@ var ProviderSet = wire.NewSet(
 	NewOAuthService,
 	ProvideClaudeResetCreditService,
 	ProvideOpenAIOAuthService,
+	ProvideOpenAISIWCReauthService,
+	ProvideOpenAIReloginService,
+	ProvideOpenAISIWCService,
 	ProvideGrokOAuthService,
 	wire.Bind(new(GrokOAuthTokenService), new(*GrokOAuthService)),
 	NewGeminiOAuthService,

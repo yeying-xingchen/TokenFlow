@@ -61,7 +61,7 @@
         <input
           v-model="form.name"
           type="text"
-          :required="!isGrokSSOInputMethod"
+          :required="!isGrokSSOInputMethod && !isOpenAITwoFA"
           class="input"
           :placeholder="t('admin.accounts.enterAccountName')"
           data-tour="account-form-name"
@@ -424,6 +424,25 @@
           </button>
 
         </div>
+      </div>
+
+      <div v-if="form.platform === 'openai' && accountCategory === 'oauth-based'">
+        <button
+          type="button"
+          class="flex items-center gap-3 rounded-lg border-2 p-3 text-left transition-all"
+          :class="openaiTwoFA ? 'border-green-500 bg-green-50 dark:bg-green-900/20' : 'border-gray-200 dark:border-dark-600'"
+          data-testid="openai-two-fa-method"
+          @click="openaiTwoFA = !openaiTwoFA"
+        >
+          <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-green-500 text-white">
+            <Icon name="shield" size="sm" />
+          </div>
+          <div>
+            <span class="block text-sm font-medium text-gray-900 dark:text-white">2FA</span>
+            <span class="text-xs text-gray-500 dark:text-gray-400">{{ t('openaiRelogin.twoFA.label') }}</span>
+          </div>
+        </button>
+        <p v-if="isOpenAITwoFA" class="input-hint">{{ t('openaiRelogin.twoFA.nameHint') }}</p>
       </div>
 
       <!-- Account Type Selection (Grok) -->
@@ -3846,7 +3865,9 @@
 
     <!-- Step 2: OAuth Authorization -->
     <div v-else class="space-y-5">
+      <OpenAITwoFAImport v-if="isOpenAITwoFA" v-model:enable-siwc="openaiTwoFAEnableSIWC" :import-credential="importTwoFACredential" @busy="twoFABusy = $event" />
       <OAuthAuthorizationFlow
+        v-else
         ref="oauthFlowRef"
         :add-method="form.platform === 'anthropic' ? addMethod : 'oauth'"
         :auth-url="currentAuthUrl"
@@ -3925,7 +3946,7 @@
         </button>
       </div>
       <div v-else class="flex justify-between gap-3">
-        <button type="button" class="btn btn-secondary" @click="goBackToBasicInfo">
+        <button type="button" class="btn btn-secondary" :disabled="twoFABusy" @click="isOpenAITwoFA ? handleClose() : goBackToBasicInfo()">
           {{ t('common.back') }}
         </button>
         <button
@@ -4311,6 +4332,9 @@ import {
   type OpenAIWSMode
 } from '@/utils/openaiWsMode'
 import OAuthAuthorizationFlow from './OAuthAuthorizationFlow.vue'
+import OpenAITwoFAImport from './OpenAITwoFAImport.vue'
+import { saveTwoFACredentialConfig, type OpenAIReloginCredentials } from '@/api/admin/openaiRelogin'
+import { getSIWCStatus, loginSIWCWithSavedCredentials } from '@/api/admin/siwc'
 
 // Type for exposed OAuthAuthorizationFlow component
 // Note: defineExpose automatically unwraps refs, so we use the unwrapped types
@@ -4332,6 +4356,7 @@ const { t } = useI18n()
 const browserTimeZone = getBrowserTimeZone()
 
 const oauthStepTitle = computed(() => {
+  if (isOpenAITwoFA.value) return t('openaiRelogin.twoFA.title')
   if (form.platform === 'openai') return t('admin.accounts.oauth.openai.title')
   if (form.platform === 'gemini') return t('admin.accounts.oauth.gemini.title')
   if (form.platform === 'antigravity') return t('admin.accounts.oauth.antigravity.title')
@@ -4477,6 +4502,10 @@ interface TempUnschedRuleForm {
 
 // State
 const step = ref(1)
+const openaiTwoFA = ref(false)
+const openaiTwoFAEnableSIWC = ref(false)
+const twoFABusy = ref(false)
+const isOpenAITwoFA = computed(() => form.platform === 'openai' && accountCategory.value === 'oauth-based' && openaiTwoFA.value)
 const submitting = ref(false)
 const accountCategory = ref<'oauth-based' | 'apikey' | 'bedrock' | 'service_account'>('oauth-based') // UI selection for account category
 const addMethod = ref<AddMethod>('oauth') // For oauth-based: 'oauth' or 'setup-token'
@@ -5853,6 +5882,9 @@ const resetForm = () => {
   geminiTierGoogleOne.value = 'google_one_free'
   geminiTierGcp.value = 'gcp_standard'
   geminiTierAIStudio.value = 'aistudio_free'
+  openaiTwoFA.value = false
+  openaiTwoFAEnableSIWC.value = false
+  twoFABusy.value = false
   oauth.resetState()
   openaiOAuth.resetState()
   geminiOAuth.resetState()
@@ -5865,7 +5897,10 @@ const resetForm = () => {
 }
 
 const handleClose = () => {
+  if (twoFABusy.value) return
   antigravityMixedChannelConfirmed.value = false
+  openaiTwoFA.value = false
+  openaiTwoFAEnableSIWC.value = false
   clearMixedChannelDialog()
   emit('close')
 }
@@ -6100,7 +6135,7 @@ const handleSubmit = async () => {
   }
   // For OAuth-based type, handle OAuth flow (goes to step 2)
   if (isOAuthFlow.value) {
-    if (!isGrokSSOInputMethod.value && !form.name.trim()) {
+    if (!isGrokSSOInputMethod.value && !isOpenAITwoFA.value && !form.name.trim()) {
       appStore.showError(t('admin.accounts.pleaseEnterAccountName'))
       return
     }
@@ -6937,6 +6972,69 @@ const isAgentIdentityImportContent = (content: string) => {
       return false
     }
   }
+}
+
+const waitForImportedSIWC = async (accountId: number, signal?: AbortSignal) => {
+  await loginSIWCWithSavedCredentials(accountId)
+  const deadline = Date.now() + 25 * 60 * 1000
+  while (Date.now() < deadline) {
+    signal?.throwIfAborted()
+    const status = await getSIWCStatus(accountId, { signal })
+    if (status.bound) {
+      await adminAPI.accounts.bulkUpdate([accountId], { extra: { openai_siwc: true } })
+      return
+    }
+    if (status.task?.status === 'failed') throw new Error('siwc_authorization_failed')
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(resolve, 1500)
+      signal?.addEventListener('abort', () => {
+        clearTimeout(timer)
+        reject(new Error('aborted'))
+      }, { once: true })
+    })
+  }
+  throw new Error('siwc_authorization_timeout')
+}
+
+const importTwoFACredential = async (credential: Record<string, unknown>, email: string, login: OpenAIReloginCredentials, signal?: AbortSignal): Promise<'created' | 'skipped'> => {
+  signal?.throwIfAborted()
+  const credentialExtras = buildOpenAICodexImportCredentialExtras()
+  if (credentialExtras === null) throw new Error('invalid_account_settings')
+  const result = await adminAPI.accounts.importCodexSession({
+    content: JSON.stringify(credential),
+    name: form.name.trim() ? `${form.name.trim()} (${email})` : email,
+    notes: form.notes || null,
+    proxy_id: form.proxy_id,
+    concurrency: form.concurrency,
+    load_factor: form.load_factor ?? undefined,
+    priority: form.priority,
+    rate_multiplier: form.rate_multiplier,
+    group_ids: form.group_ids,
+    expires_at: form.expires_at,
+    auto_pause_on_expired: autoPauseOnExpired.value,
+    credential_extras: Object.keys(credentialExtras).length > 0 ? credentialExtras : undefined,
+    extra: withUpstreamRequestIdHeader(buildOpenAICodexImportExtra()),
+    update_existing: false,
+    skip_existing: true
+  }, { signal })
+  signal?.throwIfAborted()
+  if (result.failed > 0) throw new Error('import_failed')
+  const accountIds = [...new Set((result.items ?? [])
+    .filter(item => item.action === 'created' || item.action === 'skipped')
+    .map(item => item.account_id)
+    .filter((id): id is number => typeof id === 'number' && id > 0))]
+  if (!accountIds.length) throw new Error('import_missing_account_id')
+  for (const accountId of accountIds) {
+    await saveTwoFACredentialConfig(accountId, login, { signal })
+    if (openaiTwoFAEnableSIWC.value) await waitForImportedSIWC(accountId, signal)
+  }
+  signal?.throwIfAborted()
+  if (result.created > 0) {
+    emit('created')
+    return 'created'
+  }
+  if (result.skipped > 0) return 'skipped'
+  throw new Error('import_failed')
 }
 
 const handleOpenAIImportCodexSession = async (content: string) => {

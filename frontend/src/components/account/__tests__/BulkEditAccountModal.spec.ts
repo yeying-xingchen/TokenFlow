@@ -1310,4 +1310,61 @@ describe('BulkEditAccountModal', () => {
     })
     filteredWrapper.unmount()
   })
+
+  it('支持为 OpenAI OAuth 账号批量启用 SIWC', async () => {
+    const wrapper = mountModal({
+      selectedPlatforms: ['openai'],
+      selectedTypes: ['oauth']
+    })
+
+    await wrapper.get('#bulk-edit-siwc-enabled').setValue(true)
+    await wrapper.get('[data-testid="bulk-edit-siwc-mode"]').setValue('enable')
+    await wrapper.get('#bulk-edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+
+    expect(adminAPI.accounts.bulkUpdate).toHaveBeenCalledWith([1, 2], {
+      extra: { openai_siwc: true }
+    })
+  })
+
+  it('支持通过筛选结果批量禁用 SIWC', async () => {
+    const wrapper = mountModal({
+      accountIds: [],
+      selectedPlatforms: [],
+      selectedTypes: [],
+      target: {
+        mode: 'filtered',
+        previewCount: 3,
+        filters: { platform: 'openai', type: 'oauth' },
+        selectedPlatforms: ['openai'],
+        selectedTypes: ['oauth']
+      }
+    })
+
+    await wrapper.get('#bulk-edit-siwc-enabled').setValue(true)
+    await wrapper.get('[data-testid="bulk-edit-siwc-mode"]').setValue('disable')
+    await wrapper.get('#bulk-edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+
+    expect(adminAPI.accounts.bulkUpdate).toHaveBeenCalledWith({
+      filters: { platform: 'openai', type: 'oauth' },
+      extra: { openai_siwc: false }
+    })
+  })
+
+  it('混合账号类型时不显示或提交 SIWC 设置', async () => {
+    const wrapper = mountModal({
+      selectedPlatforms: ['openai'],
+      selectedTypes: ['oauth', 'apikey']
+    })
+
+    expect(wrapper.find('#bulk-edit-siwc-enabled').exists()).toBe(false)
+    await wrapper.get('#bulk-edit-status-enabled').setValue(true)
+    await wrapper.get('#bulk-edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+
+    expect(adminAPI.accounts.bulkUpdate).toHaveBeenCalledWith([1, 2], {
+      status: 'active'
+    })
+  })
 })

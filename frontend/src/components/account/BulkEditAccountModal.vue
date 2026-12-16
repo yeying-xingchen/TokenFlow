@@ -31,6 +31,42 @@
         </p>
       </div>
 
+      <!-- SIWC protocol (OpenAI OAuth only) -->
+      <div v-if="allOpenAIOAuthOnly" class="border-t border-gray-200 pt-4 dark:border-dark-600">
+        <div class="mb-3 flex items-center justify-between">
+          <div class="flex-1 pr-4">
+            <label id="bulk-edit-siwc-label" class="input-label mb-0" for="bulk-edit-siwc-enabled">
+              {{ t('siwc.bulkAction') }}
+            </label>
+            <p id="bulk-edit-siwc-hint" class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+              {{ t('siwc.bulkHint') }}
+            </p>
+          </div>
+          <input
+            v-model="enableSIWC"
+            id="bulk-edit-siwc-enabled"
+            type="checkbox"
+            aria-controls="bulk-edit-siwc-body"
+            aria-describedby="bulk-edit-siwc-hint"
+            class="rounded border-gray-300 text-primary-600 focus:ring-primary-500"
+          />
+        </div>
+        <div
+          id="bulk-edit-siwc-body"
+          :class="!enableSIWC && 'pointer-events-none opacity-50'"
+          role="group"
+          aria-labelledby="bulk-edit-siwc-label"
+        >
+          <Select
+            v-model="siwcMode"
+            :disabled="!enableSIWC"
+            data-testid="bulk-edit-siwc-mode"
+            :options="siwcModeOptions"
+            aria-labelledby="bulk-edit-siwc-label"
+          />
+        </div>
+      </div>
+
       <!-- OpenAI passthrough -->
       <div
         v-if="allOpenAIPassthroughCapable"
@@ -1813,6 +1849,7 @@ const enableRateMultiplier = ref(false)
 const enableStatus = ref(false)
 const enableGroups = ref(false)
 const enableOpenAIPassthrough = ref(false)
+const enableSIWC = ref(false)
 const enableOpenAIPassthroughModelFilter = ref(false)
 const enableOpenAIFlattenNamespaces = ref(false)
 const enableOpenAILongContextBilling = ref(false)
@@ -1850,6 +1887,11 @@ const priority = ref(1)
 const rateMultiplier = ref(1)
 const status = ref<'active' | 'inactive'>('active')
 const groupIds = ref<number[]>([])
+const siwcMode = ref<'enable' | 'disable'>('enable')
+const siwcModeOptions = computed(() => [
+  { value: 'enable', label: t('siwc.enable') },
+  { value: 'disable', label: t('siwc.disable') }
+])
 const openaiPassthroughEnabled = ref(false)
 const openaiPassthroughModelFilterEnabled = ref(false)
 // Codex namespace 工具摊平兼容开关（仅 OAuth），缺省关闭即原样保留
@@ -2148,6 +2190,10 @@ const buildUpdatePayload = (): Record<string, unknown> | null => {
     }
   }
 
+  if (enableSIWC.value && allOpenAIOAuthOnly.value) {
+    ensureExtra().openai_siwc = siwcMode.value === 'enable'
+  }
+
   if (enableOpenAIPassthrough.value) {
     const extra = ensureExtra()
     extra.openai_passthrough = openaiPassthroughEnabled.value
@@ -2393,6 +2439,7 @@ const handleSubmit = async () => {
 
   const hasAnyFieldEnabled =
     enableBaseUrl.value ||
+    (enableSIWC.value && allOpenAIOAuthOnly.value) ||
     enableOpenAIPassthrough.value ||
     (enableOpenAIPassthroughModelFilter.value && allOpenAIPassthroughCapable.value) ||
     enableOpenAIFlattenNamespaces.value ||
@@ -2566,6 +2613,7 @@ watch(
       enableStatus.value = false
       enableGroups.value = false
       enableOpenAIPassthrough.value = false
+      enableSIWC.value = false
       enableOpenAIPassthroughModelFilter.value = false
       enableOpenAIFlattenNamespaces.value = false
       enableOpenAILongContextBilling.value = false
@@ -2586,6 +2634,7 @@ watch(
 
       // Reset all values
       baseUrl.value = ''
+      siwcMode.value = 'enable'
       openaiPassthroughEnabled.value = false
       openaiPassthroughModelFilterEnabled.value = false
       openaiFlattenNamespacesEnabled.value = false

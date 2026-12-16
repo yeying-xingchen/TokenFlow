@@ -23,6 +23,17 @@ func RegisterAdminRoutes(
 	// 插件 UI 使用短时能力 URL，仅提供经过安装校验的静态资源。
 	v1.GET("/plugin-ui/:token/*path", h.Admin.Plugin.ServeUIAsset)
 
+	if h.Admin.OpenAISIWCReauth != nil {
+		worker := v1.Group("/internal/openai-reauth")
+		worker.POST("/claim", h.Admin.OpenAISIWCReauth.Claim)
+		worker.POST("/runtime-settings", h.Admin.OpenAISIWCReauth.RuntimeSettings)
+		worker.POST("/session-export/claim", h.Admin.OpenAISIWCReauth.ClaimSessionExport)
+		worker.POST("/totp-claim", h.Admin.OpenAISIWCReauth.ClaimTOTP)
+		worker.POST("/:task_id/progress", h.Admin.OpenAISIWCReauth.Progress)
+		worker.POST("/:task_id/callback", h.Admin.OpenAISIWCReauth.Callback)
+		worker.POST("/:task_id/fail", h.Admin.OpenAISIWCReauth.Fail)
+	}
+
 	admin := v1.Group("/admin")
 	admin.Use(gin.HandlerFunc(adminAuth))
 	// 面板全局按用户限流（默认管理员豁免，可在系统设置中关闭豁免）
@@ -53,6 +64,12 @@ func RegisterAdminRoutes(
 
 		// OpenAI OAuth
 		registerOpenAIOAuthRoutes(admin, h)
+		admin.GET("/account-ops/relogin/config", h.Admin.OpenAIRelogin.Config)
+		admin.PUT("/account-ops/relogin/config", h.Admin.OpenAIRelogin.SaveConfig)
+		admin.POST("/account-ops/relogin/two-fa-login", h.Admin.OpenAIRelogin.StartTwoFALogin)
+		admin.GET("/account-ops/relogin/two-fa-login/:id", h.Admin.OpenAIRelogin.TwoFALogin)
+		admin.DELETE("/account-ops/relogin/two-fa-login/:id", h.Admin.OpenAIRelogin.DeleteTwoFALogin)
+		admin.GET("/account-ops/token-guard-v2/encryption", h.Admin.OpenAIRelogin.CredentialEncryption)
 
 		// Gemini OAuth
 		registerGeminiOAuthRoutes(admin, h)
@@ -371,6 +388,11 @@ func registerAccountRoutes(admin *gin.RouterGroup, h *handler.Handlers, stepUpAu
 		accounts.GET("/opencode-go-usage/settings", h.Admin.Account.GetOpenCodeGoUsageSettings)
 		accounts.PUT("/opencode-go-usage/settings", h.Admin.Account.UpdateOpenCodeGoUsageSettings)
 		accounts.GET("/:id", h.Admin.Account.GetByID)
+		accounts.GET("/:id/siwc", h.Admin.OpenAISIWC.Status)
+		accounts.PUT("/:id/openai-reauth/email", h.Admin.OpenAIRelogin.SaveCredentialConfig)
+		accounts.POST("/:id/openai-reauth", h.Admin.OpenAISIWC.Automatic)
+		accounts.POST("/:id/siwc/authorize", h.Admin.OpenAISIWC.Begin)
+		accounts.POST("/:id/siwc/callback", h.Admin.OpenAISIWC.Complete)
 		accounts.GET("/:id/claude/reset-credits", h.Admin.Account.ClaudeResetCredits)
 		// Same protection as the Codex reset-quota route (admin auth, audit, compliance guard).
 		accounts.POST("/:id/claude/reset-credits/redeem", h.Admin.Account.RedeemClaudeResetCredit)

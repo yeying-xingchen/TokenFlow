@@ -53,6 +53,7 @@ vi.mock('@/api/admin', () => ({
       checkMixedChannelRisk: vi.fn().mockResolvedValue({ has_risk: false }),
       importCodexSession: importCodexSessionMock,
       createOpenAICodexPAT: createOpenAICodexPATMock,
+      bulkUpdate: vi.fn().mockResolvedValue({ success: 1, failed: 0 }),
     },
     antigravity: {
       refreshAntigravityToken: vi.fn().mockResolvedValue({ access_token: 'test-access-token' }),
@@ -80,6 +81,17 @@ vi.mock('vue-i18n', async () => {
 })
 
 import CreateAccountModal from '../CreateAccountModal.vue'
+import { adminAPI } from '@/api/admin'
+import { saveTwoFACredentialConfig } from '@/api/admin/openaiRelogin'
+import { getSIWCStatus, loginSIWCWithSavedCredentials } from '@/api/admin/siwc'
+
+vi.mock('@/api/admin/openaiRelogin', () => ({
+  saveTwoFACredentialConfig: vi.fn(),
+}))
+vi.mock('@/api/admin/siwc', () => ({
+  getSIWCStatus: vi.fn(),
+  loginSIWCWithSavedCredentials: vi.fn(),
+}))
 
 const BaseDialogStub = defineComponent({
   name: 'BaseDialog',
@@ -104,6 +116,17 @@ const OAuthAuthorizationFlowStub = defineComponent({
       <button data-testid="import-codex-pat" @click="$emit('import-codex-pat', 'pat-token')">pat</button>
     </div>
   `,
+})
+
+const OpenAITwoFAImportStub = defineComponent({
+  name: 'OpenAITwoFAImport',
+  props: { importCredential: { type: Function, required: true } },
+  emits: ['update:enableSiwc'],
+  template: `<button type="button" data-testid="two-fa-import" @click="importCredential(
+    { access_token: 'access', refresh_token: 'refresh', id_token: 'id' },
+    'user@example.com',
+    { email: 'user@example.com', password: 'password', mfa_secret: 'secret' }
+  )">import</button>`,
 })
 
 const GroupSelectorStub = defineComponent({
@@ -151,6 +174,7 @@ function mountModal(groups: any[] = []) {
       stubs: {
         BaseDialog: BaseDialogStub,
         OAuthAuthorizationFlow: OAuthAuthorizationFlowStub,
+        OpenAITwoFAImport: OpenAITwoFAImportStub,
         ConfirmDialog: true,
         Select: true,
         Icon: true,
@@ -221,6 +245,9 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
       warnings: [],
     })
     createOpenAICodexPATMock.mockReset().mockResolvedValue({})
+    vi.mocked(saveTwoFACredentialConfig).mockReset().mockResolvedValue()
+    vi.mocked(loginSIWCWithSavedCredentials).mockReset().mockResolvedValue()
+    vi.mocked(getSIWCStatus).mockReset().mockResolvedValue({ bound: true, enabled: false })
   })
 
   afterEach(() => vi.useRealTimers())
@@ -852,6 +879,63 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
       base_url: 'https://relay.example.com/v1',
       api_key: 'sk-relay'
     })
+  })
+
+  it('imports an account through the 2FA method without requiring a name', async () => {
+    importCodexSessionMock.mockResolvedValue({
+      created: 1,
+      updated: 0,
+      skipped: 0,
+      failed: 0,
+      items: [{ action: 'created', account_id: 42 }],
+      errors: [],
+      warnings: [],
+    })
+    const wrapper = mountModal()
+    await selectButtonByText(wrapper, 'OpenAI')
+    await wrapper.get('[data-testid="openai-two-fa-method"]').trigger('click')
+    expect(wrapper.get('[data-tour="account-form-name"]').attributes('required')).toBeUndefined()
+    await wrapper.get('form#create-account-form').trigger('submit.prevent')
+    expect(wrapper.find('[data-testid="two-fa-import"]').exists()).toBe(true)
+
+    await wrapper.get('[data-testid="two-fa-import"]').trigger('click')
+    await flushPromises()
+
+    expect(importCodexSessionMock).toHaveBeenCalledTimes(1)
+    expect(importCodexSessionMock.mock.calls[0]?.[0]).toMatchObject({
+      name: 'user@example.com',
+      update_existing: false,
+      skip_existing: true,
+    })
+    expect(saveTwoFACredentialConfig).toHaveBeenCalledWith(42, {
+      email: 'user@example.com', password: 'password', mfa_secret: 'secret'
+    }, { signal: undefined })
+    wrapper.unmount()
+  })
+
+  it('enables SIWC only after automatic authorization reports a bound grant', async () => {
+    importCodexSessionMock.mockResolvedValue({
+      created: 1,
+      updated: 0,
+      skipped: 0,
+      failed: 0,
+      items: [{ action: 'created', account_id: 42 }],
+      errors: [],
+      warnings: [],
+    })
+    const wrapper = mountModal()
+    await selectButtonByText(wrapper, 'OpenAI')
+    await wrapper.get('[data-testid="openai-two-fa-method"]').trigger('click')
+    await wrapper.get('form#create-account-form').trigger('submit.prevent')
+    wrapper.findComponent(OpenAITwoFAImportStub).vm.$emit('update:enableSiwc', true)
+
+    await wrapper.get('[data-testid="two-fa-import"]').trigger('click')
+    await flushPromises()
+
+    expect(loginSIWCWithSavedCredentials).toHaveBeenCalledWith(42)
+    expect(getSIWCStatus).toHaveBeenCalledWith(42, { signal: undefined })
+    expect(adminAPI.accounts.bulkUpdate).toHaveBeenCalledWith([42], { extra: { openai_siwc: true } })
+    wrapper.unmount()
   })
 
   it('exposes Agent Identity in the OpenAI authorization methods', async () => {

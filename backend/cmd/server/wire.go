@@ -117,6 +117,7 @@ func provideCleanup(
 	subscriptionService *service.SubscriptionService,
 	oauth *service.OAuthService,
 	openaiOAuth *service.OpenAIOAuthService,
+	siwcReauth *service.OpenAISIWCReauthService,
 	geminiOAuth *service.GeminiOAuthService,
 	antigravityOAuth *service.AntigravityOAuthService,
 	grokOAuth *service.GrokOAuthService,
@@ -342,6 +343,12 @@ func provideCleanup(
 			}},
 			{"OpenAIOAuthService", func() error {
 				openaiOAuth.Stop()
+				return nil
+			}},
+			{"OpenAISIWCReauthService", func() error {
+				if siwcReauth != nil {
+					siwcReauth.Stop()
+				}
 				return nil
 			}},
 			{"GeminiOAuthService", func() error {

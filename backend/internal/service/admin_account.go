@@ -1280,6 +1280,14 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 			targetsByID[account.ID] = account
 		}
 	}
+	if _, exists := input.Extra[OpenAISIWCEnabledKey]; exists {
+		if s.siwcService == nil {
+			return nil, infraerrors.ServiceUnavailable("OPENAI_SIWC_UNAVAILABLE", "SIWC credential storage is unavailable")
+		}
+		if err := s.siwcService.ValidateBulkSIWCUpdate(ctx, input, targetsByID); err != nil {
+			return nil, err
+		}
+	}
 	if openAISettings.any() {
 		inheritedCount, err := validateBulkOpenAISettingsTargets(input, openAISettings, targetsByID)
 		if err != nil {
