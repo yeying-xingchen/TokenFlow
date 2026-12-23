@@ -379,6 +379,7 @@ func (h *SettingHandler) GetSettings(c *gin.Context) {
 		PaymentAlipayMobilePrecreateDeepLink:                   paymentCfg.AlipayMobilePrecreateDeepLink,
 
 		ChannelMonitorEnabled:                settings.ChannelMonitorEnabled,
+		ExcelBPSEnabled:                      settings.ExcelBPSEnabled,
 		ChannelMonitorMode:                   settings.ChannelMonitorMode,
 		ChannelMonitorDefaultIntervalSeconds: settings.ChannelMonitorDefaultIntervalSeconds,
 		ChannelMonitorHideThroughput:         settings.ChannelMonitorHideThroughput,
@@ -399,8 +400,23 @@ func (h *SettingHandler) GetSettings(c *gin.Context) {
 
 		AffiliateEnabled: settings.AffiliateEnabled,
 
-		AccountSchedulingThresholds: settings.AccountSchedulingThresholds,
-		AllowUserViewErrorRequests:  settings.AllowUserViewErrorRequests,
+		AccountSchedulingThresholds:   settings.AccountSchedulingThresholds,
+		AllowUserViewErrorRequests:    settings.AllowUserViewErrorRequests,
+		ExcelBPSImageMode:             settings.ExcelBPSImageMode,
+		ExcelBPSImageRelayEnabled:     settings.ExcelBPSImageRelayEnabled,
+		ExcelBPSImageBaseURL:          settings.ExcelBPSImageBaseURL,
+		ExcelBPSImageBodyLimitMiB:     settings.ExcelBPSImageBodyLimitMiB,
+		ExcelBPSImageBudgetMiB:        settings.ExcelBPSImageBudgetMiB,
+		ExcelBPSImageMaxRequests:      settings.ExcelBPSImageMaxRequests,
+		ExcelBPSImageMaxImageMiB:      settings.ExcelBPSImageMaxImageMiB,
+		ExcelBPSImageMaxImages:        settings.ExcelBPSImageMaxImages,
+		ExcelBPSImageLimitPolicy:      settings.ExcelBPSImageLimitPolicy,
+		ExcelBPSImageWarningRemaining: settings.ExcelBPSImageWarningRemaining,
+		ExcelBPSImageCompactReserve:   settings.ExcelBPSImageCompactReserve,
+		ExcelBPSImageMaxTotalMiB:      settings.ExcelBPSImageMaxTotalMiB,
+		ExcelBPSImageStorageMiB:       settings.ExcelBPSImageStorageMiB,
+		ExcelBPSImageStorageEntries:   settings.ExcelBPSImageStorageEntries,
+		ExcelBPSImageTTLMinutes:       settings.ExcelBPSImageTTLMinutes,
 	}
 
 	// OpenAI fast policy (stored under a dedicated setting key)

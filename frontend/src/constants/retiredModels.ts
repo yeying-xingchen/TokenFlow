@@ -10,6 +10,14 @@ const retiredFamilies = new Set([
   'qwenlong', 'qwenvl', 'deepseekai', 'cogview', 'cogvideo'
 ])
 
+const retiredPlatformNames = new Set([
+  'kimi', 'zhipu', 'deepseek', 'minimax', 'moonshot', 'moonshotai', 'zhipuai', 'zai', 'bigmodel',
+  'qwen', 'dashscope', 'alibaba', 'alibabacloud', 'tongyi', 'doubao', 'bytedance', 'volcengine',
+  'seed', 'seedance', 'seedream', 'hunyuan', 'tencent', 'baichuan', 'baichuanai', 'ernie', 'baidu',
+  'wenxin', 'mimo', 'xiaomi', 'internlm', 'internvl', 'stepfun', 'iflytek', 'xfyun', 'kling',
+  'kuaishou', 'kolors', 'huawei', 'pangu', 'sensenova', 'spark', 'sparkdesk'
+])
+
 // Match backend/internal/domain/retired_models.go, including bare Kimi Code IDs.
 const retiredAliases = new Set(['k3', 'k3-256k', 'k3.1-pro', 'k3.1-pro-highspeed', 'z.ai', 'z-ai', '01-ai', '01ai'])
 
@@ -25,8 +33,17 @@ export function isRetiredModel(model?: string | null): boolean {
   })
 }
 
+/** Apply the retirement filter with the owning platform in view. Ollama Cloud
+ * intentionally hosts some model families whose native providers were removed. */
+export function isRetiredModelForPlatform(platform: string | null | undefined, model?: string | null): boolean {
+  const normalizedPlatform = platform?.trim().toLowerCase() ?? ''
+  if (normalizedPlatform === 'ollama_cloud') return false
+  return isRetiredModel(model)
+}
+
 export function isRetiredPlatform(platform?: string | null): boolean {
-  return isRetiredModel(platform) || platform?.trim().toLowerCase() === 'spark'
+  const normalized = platform?.trim().toLowerCase() ?? ''
+  return retiredPlatformNames.has(normalized) || isRetiredModel(normalized)
 }
 
 export function isAvailableModel(model: string): boolean {

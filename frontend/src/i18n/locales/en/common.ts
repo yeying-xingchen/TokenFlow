@@ -1,6 +1,9 @@
 export default {
   common: {
     loading: 'Loading...',
+    loadFailed: 'Failed to load',
+    newFeature: 'New',
+    dismissNewFeature: 'Dismiss this new feature badge',
     submitting: 'Submitting...',
     justNow: 'just now',
     peakRateTooltip: 'Peak rate: {window}',
@@ -162,6 +165,9 @@ export default {
   },
 
   // Navigation
+  accountOps: {
+    smartTitle: 'Smart Operations'
+  },
   nav: {
     dashboard: 'Dashboard',
     announcements: 'Announcements',
@@ -209,11 +215,13 @@ export default {
     channelPricing: 'Channel Pricing',
     channelMonitor: 'Channel Monitor',
     channelStatus: 'Channel Status',
+    pelicanShowcase: 'Pelican Showcase',
     riskControl: 'Risk Control',
     securityAudit: 'Security Audit',
     contentModeration: 'Content Moderation',
     promptAudit: 'Prompt Audit',
     auditLogs: 'Audit Logs',
+    tasks: 'Task Center',
   },
 
   // Auth

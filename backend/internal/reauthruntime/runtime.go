@@ -2,6 +2,7 @@
 package reauthruntime
 
 import (
+	"bufio"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -9,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"os/exec"
@@ -119,15 +121,22 @@ func (m *Manager) run() {
 		cmd.Env = append(cmd.Env, "OPENAI_REAUTH_CONCURRENCY="+concurrency)
 	}
 	cmd.Dir = dir
-	cmd.Stdout = io.Discard
-	cmd.Stderr = io.Discard
+	// Forward worker output to the app log: the managed worker owns the login
+	// protocol and reports actionable failure reasons only on stdout/stderr.
+	forwardedStdout, _ := cmd.StdoutPipe()
+	forwardedStderr, _ := cmd.StderrPipe()
 	configureProcess(cmd)
 	if err := cmd.Start(); err != nil {
 		m.set("unavailable", "worker_start_failed")
+		log.Printf("[reauth-worker] start failed: %v", err)
 		return
 	}
+	go forwardWorkerOutput("stdout", forwardedStdout)
+	go forwardWorkerOutput("stderr", forwardedStderr)
 	m.set("running", "")
+	log.Printf("[reauth-worker] started dir=%s pid=%d", dir, cmd.Process.Pid)
 	_ = cmd.Wait()
+	log.Printf("[reauth-worker] exited err=%v", cmd.ProcessState)
 	if m.ctx.Err() != nil {
 		m.set("stopped", "")
 	} else {
@@ -136,6 +145,19 @@ func (m *Manager) run() {
 }
 
 func randomID() string { return fmt.Sprintf("%d-%d", os.Getpid(), time.Now().UnixNano()) }
+
+// forwardWorkerOutput relays one worker stream into the application log.
+func forwardWorkerOutput(stream string, reader io.ReadCloser) {
+	defer func() { _ = reader.Close() }()
+	scanner := bufio.NewScanner(reader)
+	scanner.Buffer(make([]byte, 64*1024), 256*1024)
+	for scanner.Scan() {
+		log.Printf("[reauth-worker][%s] %s", stream, scanner.Text())
+	}
+	if err := scanner.Err(); err != nil {
+		log.Printf("[reauth-worker][%s] read error: %v", stream, err)
+	}
+}
 
 func (m *Manager) prepare(ctx context.Context) (string, error) {
 	dir := filepath.Join(m.root, m.version+"-linux-"+runtime.GOARCH)

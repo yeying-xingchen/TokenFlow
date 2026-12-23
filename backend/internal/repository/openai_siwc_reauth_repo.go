@@ -19,6 +19,11 @@ func NewOpenAISIWCReauthRepository(db *sql.DB) service.OpenAISIWCReauthTaskRepos
 
 const siwcTaskColumns = `id,account_id,status,stage,COALESCE(worker_id,''),COALESCE(auth_session_id,''),expected_credentials_hash,COALESCE(error_message,''),attempt,created_at,updated_at,finished_at,oauth_profile`
 
+// siwcTaskColumnsQualified is the same column list qualified with the tasks
+// alias. ClaimNextSIWCTask updates from a CTE that also exposes an id column,
+// so an unqualified RETURNING list is ambiguous in PostgreSQL.
+const siwcTaskColumnsQualified = `tasks.id,tasks.account_id,tasks.status,tasks.stage,COALESCE(tasks.worker_id,''),COALESCE(tasks.auth_session_id,''),tasks.expected_credentials_hash,COALESCE(tasks.error_message,''),tasks.attempt,tasks.created_at,tasks.updated_at,tasks.finished_at,tasks.oauth_profile`
+
 func scanSIWCTask(row *sql.Row) (*service.OpenAISIWCReauthTaskRecord, error) {
 	var record service.OpenAISIWCReauthTaskRecord
 	err := row.Scan(&record.ID, &record.AccountID, &record.Status, &record.Stage, &record.WorkerID, &record.AuthSessionID,
@@ -59,7 +64,7 @@ func (r *openAISIWCReauthRepository) ClaimNextSIWCTask(ctx context.Context, work
  SELECT id FROM openai_oauth_reauth_tasks WHERE oauth_profile='siwc' AND (status='queued' OR (status='running' AND claimed_at<NOW()-($1*INTERVAL '1 second')))
  ORDER BY created_at,id LIMIT 1 FOR UPDATE SKIP LOCKED)
  UPDATE openai_oauth_reauth_tasks AS tasks SET status='running',stage='starting',worker_id=$2,error_message=NULL,attempt=tasks.attempt+1,claimed_at=NOW(),finished_at=NULL,updated_at=NOW()
- FROM next_task WHERE tasks.id=next_task.id RETURNING `+siwcTaskColumns, seconds, workerID)
+ FROM next_task WHERE tasks.id=next_task.id RETURNING `+siwcTaskColumnsQualified, seconds, workerID)
 	record, err := scanSIWCTask(row)
 	if err != nil {
 		return nil, err

@@ -241,10 +241,7 @@ func normalizeStorageConfig(cfg *storageConfig) {
 			ep.Protocol = "openai_compatible"
 		}
 		ep.BaseURL = strings.TrimSpace(ep.BaseURL)
-		ep.Model = strings.TrimSpace(ep.Model)
-		if ep.Model == "" {
-			ep.Model = DefaultGuardModel
-		}
+		ep.Model = normalizeGuardModel(ep.Model)
 		if ep.TimeoutMS == 0 {
 			ep.TimeoutMS = DefaultTimeoutMS
 		}

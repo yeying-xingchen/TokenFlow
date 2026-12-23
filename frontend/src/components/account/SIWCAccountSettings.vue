@@ -1,13 +1,26 @@
 <template>
   <section class="space-y-3 rounded-lg border border-gray-200 p-3 dark:border-dark-600" data-testid="siwc-settings">
     <label class="input-label" :for="`siwc-protocol-${accountId}`">{{ t('siwc.protocol') }}</label>
-    <select :id="`siwc-protocol-${accountId}`" class="input" :value="enabled ? 'siwc' : 'codex'"
+    <select :id="`siwc-protocol-${accountId}`" class="input" :value="protocol"
       :disabled="busy" data-testid="siwc-protocol"
-      @change="emit('update:enabled', ($event.target as HTMLSelectElement).value === 'siwc')">
+      @change="emit('update:protocol', ($event.target as HTMLSelectElement).value as OpenAIRequestProtocol)">
       <option value="codex">{{ t('siwc.codex') }}</option>
       <option value="siwc" :disabled="!loaded || !status?.bound">{{ t('siwc.siwc') }}</option>
+      <option v-if="bpsAvailable" value="bps">{{ t('siwc.bps') }}</option>
     </select>
     <p class="input-hint">{{ t('siwc.protocolHint') }}</p>
+    <div class="space-y-1">
+      <label class="input-label" :for="`siwc-proxy-${accountId}`">{{ t('siwc.proxy') }}</label>
+      <ProxySelector
+        :id="`siwc-proxy-${accountId}`"
+        v-model="siwcProxy"
+        :proxies="proxies"
+        :empty-label="t('siwc.proxyInherit')"
+        :disabled="busy"
+        data-testid="siwc-proxy"
+      />
+      <p class="input-hint">{{ t('siwc.proxyHint') }}</p>
+    </div>
     <p role="status" class="text-sm" data-testid="siwc-status">{{ t(status?.bound ? 'siwc.bound' : 'siwc.unbound') }}</p>
     <div class="flex flex-wrap gap-2">
       <button type="button" class="btn btn-secondary btn-sm" :disabled="busy || activeTask" data-testid="siwc-auto" @click="automatic">{{ t('siwc.automatic') }}</button>
@@ -40,9 +53,27 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useClipboard } from '@/composables/useClipboard'
 import { authorizeSIWC, completeSIWC, getSIWCStatus, loginSIWCWithSavedCredentials, type SIWCAuthorization, type SIWCStatus } from '@/api/admin/siwc'
+import ProxySelector from '@/components/common/ProxySelector.vue'
+import type { Proxy } from '@/types'
 
-const props = defineProps<{ accountId: number; enabled: boolean; active: boolean }>()
-const emit = defineEmits<{ 'update:enabled': [boolean] }>()
+const props = withDefaults(defineProps<{
+  accountId: number
+  protocol: OpenAIRequestProtocol
+  bpsAvailable?: boolean
+  active: boolean
+  /** Dedicated proxy for SIWC authorization; null follows the account proxy. */
+  proxyId?: number | null
+  proxies?: Proxy[]
+}>(), { proxyId: null, proxies: () => [] })
+type OpenAIRequestProtocol = 'codex' | 'siwc' | 'bps'
+const emit = defineEmits<{
+  'update:protocol': [OpenAIRequestProtocol]
+  'update:proxyId': [number | null]
+}>()
+const siwcProxy = computed({
+  get: () => props.proxyId ?? null,
+  set: (value: number | null) => emit('update:proxyId', value)
+})
 const { t } = useI18n()
 const { copyToClipboard } = useClipboard()
 const status = ref<SIWCStatus | null>(null)

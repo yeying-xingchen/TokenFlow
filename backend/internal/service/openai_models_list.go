@@ -18,6 +18,19 @@ import (
 // API keys use the standard endpoint; OAuth reuses the authenticated, cached
 // Codex source. Account mappings and group policy are applied after this cache.
 func (s *OpenAIGatewayService) FetchOpenAIModelsList(ctx context.Context, account *Account) (*OpenAIModelsResponse, error) {
+	if err := account.ValidateInitialProxy(); err != nil {
+		return nil, err
+	}
+	if account != nil && account.IsExcelBPSEnabled() {
+		return s.fetchExcelBPSAccountModels(ctx, account)
+	}
+	if account != nil && account.IsExcelOAuth() {
+		return nil, errExcelOAuthRouteUnavailable
+	}
+	return s.fetchNativeOpenAIModelsListWithPolicy(ctx, account, openAIModelsReadDefault)
+}
+
+func (s *OpenAIGatewayService) fetchNativeOpenAIModelsListWithPolicy(ctx context.Context, account *Account, _ openAIModelsReadPolicy) (*OpenAIModelsResponse, error) {
 	if s == nil || account == nil {
 		return nil, infraerrors.New(http.StatusInternalServerError, "OPENAI_MODELS_ACCOUNT_REQUIRED", "OpenAI account is required")
 	}

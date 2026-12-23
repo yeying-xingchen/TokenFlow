@@ -2,8 +2,10 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import SIWCAccountSettings from '../SIWCAccountSettings.vue'
 import { authorizeSIWC, completeSIWC, getSIWCStatus, loginSIWCWithSavedCredentials } from '@/api/admin/siwc'
+import type { Proxy } from '@/types'
 
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
+vi.mock('@/api/admin', () => ({ adminAPI: { proxies: { testProxy: vi.fn() } } }))
 const { copyToClipboard } = vi.hoisted(() => ({ copyToClipboard: vi.fn() }))
 vi.mock('@/composables/useClipboard', () => ({ useClipboard: () => ({ copyToClipboard }) }))
 vi.mock('@/api/admin/siwc', () => ({
@@ -59,6 +61,17 @@ describe('SIWC account protocol and authorization', () => {
     await wrapper.get('[data-testid="siwc-browser"]').trigger('click'); await flushPromises()
     expect(wrapper.find('[data-testid="siwc-browser-flow"]').exists()).toBe(false)
     expect(wrapper.get('[role="alert"]').text()).toBe('siwc.invalidAuthorization')
+    wrapper.unmount()
+  })
+  it('emits the dedicated SIWC authorization proxy selection', async () => {
+    const proxies = [{ id: 9, name: 'siwc-proxy', protocol: 'http', host: 'proxy.example.com', port: 8080 }] as unknown as Proxy[]
+    const wrapper = mount(SIWCAccountSettings, { props: { ...props, proxyId: null, proxies } })
+    await flushPromises()
+    await wrapper.get('[data-testid="siwc-proxy"] .select-trigger').trigger('click')
+    const options = wrapper.findAll('[data-testid="siwc-proxy"] .select-option')
+    expect(options).toHaveLength(2)
+    await options[1].trigger('click')
+    expect(wrapper.emitted('update:proxyId')).toEqual([[9]])
     wrapper.unmount()
   })
 })

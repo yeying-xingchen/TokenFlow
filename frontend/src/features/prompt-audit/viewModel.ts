@@ -5,8 +5,14 @@ import type {
   PromptAuditUpdateRequest,
   PromptEventFilters,
 } from './types'
+import { isRetiredModel } from '@/constants/retiredModels'
 
-export const DEFAULT_GUARD_MODEL = 'sileader/qwen3guard:0.6b'
+export const DEFAULT_GUARD_MODEL = 'meta-llama/Llama-Guard-3-8B'
+
+function normalizeGuardModel(model: string | null | undefined): string {
+  const normalized = model?.trim() ?? ''
+  return !normalized || isRetiredModel(normalized) ? DEFAULT_GUARD_MODEL : normalized
+}
 
 export const SCANNER_CATALOG = [
   { id: 'violent', label: 'Violent' },
@@ -34,6 +40,7 @@ export function configToDraft(config: PromptAuditConfig): PromptAuditDraft {
     scanners: [...(config.scanners ?? [])],
     endpoints: (config.endpoints ?? []).map((endpoint) => ({
       ...endpoint,
+      model: normalizeGuardModel(endpoint.model),
       token: '',
       clear_token: false,
     })),
@@ -75,7 +82,7 @@ export function buildUpdateRequest(draft: PromptAuditDraft): PromptAuditUpdateRe
       name: endpoint.name.trim(),
       protocol: 'openai_compatible',
       base_url: endpoint.base_url.trim(),
-      model: endpoint.model.trim() || DEFAULT_GUARD_MODEL,
+      model: normalizeGuardModel(endpoint.model),
       token: endpoint.token.trim() || undefined,
       clear_token: endpoint.clear_token,
       timeout_ms: Number(endpoint.timeout_ms),

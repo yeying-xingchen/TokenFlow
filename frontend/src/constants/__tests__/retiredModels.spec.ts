@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isAvailableModel, isRetiredModel, isRetiredPlatform } from '../retiredModels'
+import { isAvailableModel, isRetiredModel, isRetiredModelForPlatform, isRetiredPlatform } from '../retiredModels'
 
 describe('retired model discovery', () => {
   it.each([
@@ -24,5 +24,11 @@ describe('retired model discovery', () => {
   it('recognizes the retired Spark platform independently of model aliases', () => {
     expect(isRetiredPlatform(' Spark ')).toBe(true)
     expect(isRetiredPlatform('opencode_go')).toBe(false)
+  })
+
+  it('keeps aggregator-hosted domestic family names available', () => {
+    expect(isRetiredModelForPlatform('ollama_cloud', 'qwen3.5:397b')).toBe(false)
+    expect(isRetiredModelForPlatform('opencode_go', 'qwen3.8-max')).toBe(true)
+    expect(isRetiredModelForPlatform('openai', 'qwen3.5:397b')).toBe(true)
   })
 })

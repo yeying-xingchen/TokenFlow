@@ -28,9 +28,9 @@ describe('active model discovery', () => {
   it('filters channel sections and model plaza entries including aggregate groups', async () => {
     get.mockResolvedValueOnce({ data: [{ platforms: [{ platform: 'composite', groups, supported_models: models }] },
       { platforms: [{ platform: 'deepseek', groups, supported_models: models }] }] })
-    expect(await getAvailable()).toEqual([{ platforms: [{ platform: 'composite', groups: [groups[0]], supported_models: [active] }] }])
+     expect(await getAvailable()).toEqual([{ platforms: [{ platform: 'composite', groups: [groups[0]], supported_models: [active, models[1]] }] }])
     get.mockResolvedValueOnce({ data: { description: 'pricing', groups: groups.map(group => ({ ...group, models })) } })
-    expect(await getModelPlaza()).toEqual({ description: 'pricing', groups: [{ platform: 'composite', models: [active] }] })
+     expect(await getModelPlaza()).toEqual({ description: 'pricing', groups: [{ platform: 'composite', models: [active, models[1]] }] })
   })
 
   it('keeps account tests, pricing sync and both upstream discovery paths in sync', async () => {

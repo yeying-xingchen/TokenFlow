@@ -16,7 +16,10 @@ type OpenAIReloginConfig struct {
 }
 
 func defaultOpenAIReloginConfig() OpenAIReloginConfig {
-	return OpenAIReloginConfig{ReloginHeaders: map[string]string{"X-Session-Studio-Relogin": "1", "X-Session-Studio-Client": "{{uuid}}"}}
+	return OpenAIReloginConfig{
+		ReloginEndpoint: "https://session.ameng2027.xyz/api/v1/relogin",
+		ReloginHeaders:  map[string]string{"X-Session-Studio-Relogin": "1", "X-Session-Studio-Client": "{{uuid}}"},
+	}
 }
 
 func loadOpenAIReloginConfig(ctx context.Context, settings SettingRepository) (OpenAIReloginConfig, error) {

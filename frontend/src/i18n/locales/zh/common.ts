@@ -1,6 +1,9 @@
 export default {
   common: {
     loading: '加载中...',
+    loadFailed: '加载失败',
+    newFeature: '新功能',
+    dismissNewFeature: '不再显示此新功能标记',
     submitting: '提交中...',
     justNow: '刚刚',
     peakRateTooltip: '高峰倍率：{window}',
@@ -162,6 +165,9 @@ export default {
   },
 
   // Navigation
+  accountOps: {
+    smartTitle: '智能运维'
+  },
   nav: {
     dashboard: '仪表盘',
     announcements: '公告',
@@ -209,11 +215,13 @@ export default {
     channelPricing: '渠道定价',
     channelMonitor: '渠道监控',
     channelStatus: '渠道状态',
+    pelicanShowcase: '鹈鹕测智',
     riskControl: '风控中心',
     securityAudit: '安全审计',
     contentModeration: '内容审计',
     promptAudit: '提示词审计',
     auditLogs: '操作日志',
+    tasks: '任务中心',
   },
 
   // Auth

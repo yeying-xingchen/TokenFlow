@@ -210,7 +210,8 @@ func newUpstreamModelSyncInternalError(message string, err error) error {
 // Apply retirement only to live catalogs, leaving stored mappings and billing lookups intact.
 func publicModelAllowed(platform, publicName, upstreamID string) bool {
 	return !domain.IsCNProviderPlatform(strings.ToLower(strings.TrimSpace(platform))) &&
-		!domain.IsRetiredModel(publicName) && !domain.IsRetiredModel(upstreamID)
+		!domain.IsRetiredModelForPlatform(platform, publicName) &&
+		!domain.IsRetiredModelForPlatform(platform, upstreamID)
 }
 
 // FetchUpstreamSupportedModels fetches only live model IDs. The admin sync path
@@ -576,7 +577,7 @@ func (s *AccountTestService) fetchModelsDevMetadata(
 				}
 			}
 		}
-		if !found || domain.IsRetiredModel(model.ID) {
+		if !found || domain.IsRetiredModelForPlatform(account.Platform, model.ID) {
 			continue
 		}
 		entry := upstreamMetadataFromModelsDevModel(modelID, model)

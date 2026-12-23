@@ -560,6 +560,9 @@ func (s *OpenAIGatewayService) buildUpstreamRequestOpenAIPassthrough(
 	body []byte,
 	token string,
 ) (*http.Request, error) {
+	if account.IsExcelOAuth() {
+		return nil, errExcelOAuthRouteUnavailable
+	}
 	if account.IsSIWCEnabled() {
 		return s.buildSIWCRequest(ctx, c, body, token)
 	}

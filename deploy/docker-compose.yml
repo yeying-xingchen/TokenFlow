@@ -208,6 +208,14 @@ services:
       - GATEWAY_IMAGE_CONCURRENCY_OVERFLOW_MODE=${GATEWAY_IMAGE_CONCURRENCY_OVERFLOW_MODE:-reject}
       - GATEWAY_IMAGE_CONCURRENCY_WAIT_TIMEOUT_SECONDS=${GATEWAY_IMAGE_CONCURRENCY_WAIT_TIMEOUT_SECONDS:-30}
       - GATEWAY_IMAGE_CONCURRENCY_MAX_WAITING_REQUESTS=${GATEWAY_IMAGE_CONCURRENCY_MAX_WAITING_REQUESTS:-100}
+
+      # =======================================================================
+      # OpenAI SIWC automatic re-auth worker
+      # Shared secret between the app and the managed re-auth worker it spawns.
+      # Required for "automatic SIWC authorization"; generate with:
+      #   openssl rand -hex 32
+      # =======================================================================
+      - OPENAI_REAUTH_WORKER_TOKEN=${OPENAI_REAUTH_WORKER_TOKEN:-}
     depends_on:
       postgres:
         condition: service_healthy

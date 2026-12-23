@@ -132,7 +132,15 @@ func writeOpenAICompactSSEFailureWithCode(c *gin.Context, statusCode int, code, 
 	writeOpenAICompactSSEFailureEvent(c, statusCode, "upstream_error", code, message)
 }
 
+func writeOpenAICompactSSEFailureMessageParam(c *gin.Context, statusCode int, code, message, param string) {
+	writeOpenAICompactSSEFailureEventParam(c, statusCode, code, code, message, param)
+}
+
 func writeOpenAICompactSSEFailureEvent(c *gin.Context, statusCode int, opsErrType, code, message string) {
+	writeOpenAICompactSSEFailureEventParam(c, statusCode, opsErrType, code, message, "")
+}
+
+func writeOpenAICompactSSEFailureEventParam(c *gin.Context, statusCode int, opsErrType, code, message, param string) {
 	if c == nil {
 		return
 	}
@@ -143,22 +151,21 @@ func writeOpenAICompactSSEFailureEvent(c *gin.Context, statusCode int, opsErrTyp
 		model, _ = ctx.Value(ctxkey.Model).(string)
 		model = compositeClientModel(ctx, model)
 	}
+	errorPayload := map[string]any{"code": code, "message": message}
+	if param != "" {
+		errorPayload["param"] = param
+	}
 	payload, err := json.Marshal(map[string]any{
 		"type":            "response.failed",
 		"sequence_number": 0,
 		"response": map[string]any{
-			"id":     "resp_" + strings.ReplaceAll(uuid.NewString(), "-", ""),
-			"object": "response",
-			// 严格客户端把 created_at 当必填字段，缺失会反序列化失败，
-			// 终止事件就白发了（退化成盲重连）。与 writeResponsesFailedSSE 对齐。
+			"id":         "resp_" + strings.ReplaceAll(uuid.NewString(), "-", ""),
+			"object":     "response",
 			"created_at": time.Now().Unix(),
 			"model":      model,
 			"status":     "failed",
 			"output":     []any{},
-			"error": map[string]any{
-				"code":    code,
-				"message": message,
-			},
+			"error":      errorPayload,
 		},
 	})
 	if err != nil {

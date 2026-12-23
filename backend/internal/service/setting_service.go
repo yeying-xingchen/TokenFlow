@@ -115,8 +115,13 @@ type DefaultSubscriptionGroupReader interface {
 // proxyURLs maps proxy ID to resolved URL for provider-level proxy support.
 type WebSearchManagerBuilder func(cfg *WebSearchEmulationConfig, proxyURLs map[int64]string)
 
+type ImageOwnerURLDecorator interface {
+	ImageOwnerURL(string) string
+}
+
 // SettingService 系统设置服务
 type SettingService struct {
+	Serverless                  ImageOwnerURLDecorator
 	scopedAdminKeyRepo          ScopedAdminKeyRepository
 	settingRepo                 SettingRepository
 	defaultSubGroupReader       DefaultSubscriptionGroupReader

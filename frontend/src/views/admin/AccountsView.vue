@@ -262,6 +262,11 @@
               >
                 {{ accountDisplayEmail(row) }}
               </span>
+              <ExcelBPS403Badge
+                :account="row"
+                :groups="groups"
+                :global-bps-enabled="appStore.cachedPublicSettings?.excel_bps_enabled !== false"
+              />
             </div>
           </template>
           <template #cell-notes="{ value }">
@@ -534,6 +539,7 @@ import AccountStatsModal from '@/components/admin/account/AccountStatsModal.vue'
 import ScheduledTestsPanel from '@/components/admin/account/ScheduledTestsPanel.vue'
 import type { SelectOption } from '@/components/common/Select.vue'
 import AccountStatusIndicator from '@/components/account/AccountStatusIndicator.vue'
+import ExcelBPS403Badge from '@/components/account/ExcelBPS403Badge.vue'
 import AccountUsageCell from '@/components/account/AccountUsageCell.vue'
 import AccountTodayStatsCell from '@/components/account/AccountTodayStatsCell.vue'
 import AccountGroupsCell from '@/components/account/AccountGroupsCell.vue'

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/pagination"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
@@ -170,4 +171,139 @@ func TestSIWCRefreshAnd401MarkerLeaveCodexGrantUnchanged(t *testing.T) {
 	require.Zero(t, saved.ExpiresAt)
 	require.Equal(t, "siwc-refresh", saved.RefreshToken)
 	require.Equal(t, "old-access", account.Credentials["access_token"])
+}
+
+// siwcProxyRepoStub 只实现 SIWC 授权代理解析需要的 GetByID，其余方法保持默认 panic。
+type siwcProxyRepoStub struct {
+	proxies map[int64]*Proxy
+	seen    []int64
+}
+
+func (r *siwcProxyRepoStub) Create(context.Context, *Proxy) error { panic("unexpected Create") }
+func (r *siwcProxyRepoStub) ListByIDs(context.Context, []int64) ([]Proxy, error) {
+	panic("unexpected ListByIDs")
+}
+func (r *siwcProxyRepoStub) Update(context.Context, *Proxy) error { panic("unexpected Update") }
+func (r *siwcProxyRepoStub) Delete(context.Context, int64) error  { panic("unexpected Delete") }
+func (r *siwcProxyRepoStub) List(context.Context, pagination.PaginationParams) ([]Proxy, *pagination.PaginationResult, error) {
+	panic("unexpected List")
+}
+func (r *siwcProxyRepoStub) ListWithFilters(context.Context, pagination.PaginationParams, string, string, string) ([]Proxy, *pagination.PaginationResult, error) {
+	panic("unexpected ListWithFilters")
+}
+func (r *siwcProxyRepoStub) ListWithFiltersAndAccountCount(context.Context, pagination.PaginationParams, string, string, string) ([]ProxyWithAccountCount, *pagination.PaginationResult, error) {
+	panic("unexpected ListWithFiltersAndAccountCount")
+}
+func (r *siwcProxyRepoStub) ListActive(context.Context) ([]Proxy, error) {
+	panic("unexpected ListActive")
+}
+func (r *siwcProxyRepoStub) ListActiveWithAccountCount(context.Context) ([]ProxyWithAccountCount, error) {
+	panic("unexpected ListActiveWithAccountCount")
+}
+func (r *siwcProxyRepoStub) ExistsByHostPortAuth(context.Context, string, int, string, string) (bool, error) {
+	panic("unexpected ExistsByHostPortAuth")
+}
+func (r *siwcProxyRepoStub) CountAccountsByProxyID(context.Context, int64) (int64, error) {
+	return 0, nil
+}
+func (r *siwcProxyRepoStub) ListAccountSummariesByProxyID(context.Context, int64) ([]ProxyAccountSummary, error) {
+	panic("unexpected ListAccountSummariesByProxyID")
+}
+func (r *siwcProxyRepoStub) SweepExpiredProxies(context.Context, time.Time) (int64, error) {
+	panic("unexpected SweepExpiredProxies")
+}
+func (r *siwcProxyRepoStub) ListAllForFallback(context.Context) ([]Proxy, error) {
+	panic("unexpected ListAllForFallback")
+}
+func (r *siwcProxyRepoStub) CountExpired(context.Context) (int64, error) {
+	panic("unexpected CountExpired")
+}
+func (r *siwcProxyRepoStub) CountExpiringSoon(context.Context, time.Time) (int64, error) {
+	panic("unexpected CountExpiringSoon")
+}
+
+func (r *siwcProxyRepoStub) GetByID(_ context.Context, id int64) (*Proxy, error) {
+	r.seen = append(r.seen, id)
+	return r.proxies[id], nil
+}
+
+func siwcInt64Ptr(v int64) *int64 { return &v }
+
+func newSIWCProxyTestService() (*OpenAISIWCService, *OpenAIOAuthService, *siwcProxyRepoStub, *Account, func()) {
+	svc, oauth, _, _, account := newSIWCTestService()
+	proxies := &siwcProxyRepoStub{proxies: map[int64]*Proxy{
+		5: {ID: 5, Protocol: "http", Host: "account-proxy.example.com", Port: 8080},
+		9: {ID: 9, Protocol: "socks5", Host: "siwc-proxy.example.com", Port: 1080, Username: "u", Password: "p"},
+	}}
+	svc.proxyRepo = proxies
+	account.ProxyID = siwcInt64Ptr(5)
+	return svc, oauth, proxies, account, oauth.sessionStore.Stop
+}
+
+func TestSIWCAuthorizationUsesDedicatedProxyOverride(t *testing.T) {
+	svc, oauth, proxies, account, stop := newSIWCProxyTestService()
+	defer stop()
+	account.Extra[OpenAISIWCProxyKey] = float64(9)
+
+	auth, err := svc.BeginSIWCAuthorization(context.Background(), 42)
+	require.NoError(t, err)
+	session, ok := oauth.sessionStore.Get(auth.SessionID)
+	require.True(t, ok)
+	require.Equal(t, "socks5://u:p@siwc-proxy.example.com:1080", session.ProxyURL)
+	require.Equal(t, []int64{9}, proxies.seen)
+}
+
+func TestSIWCAuthorizationFallsBackToAccountProxy(t *testing.T) {
+	svc, oauth, proxies, _, stop := newSIWCProxyTestService()
+	defer stop()
+
+	auth, err := svc.BeginSIWCAuthorization(context.Background(), 42)
+	require.NoError(t, err)
+	session, ok := oauth.sessionStore.Get(auth.SessionID)
+	require.True(t, ok)
+	require.Equal(t, "http://account-proxy.example.com:8080", session.ProxyURL)
+	require.Equal(t, []int64{5}, proxies.seen)
+}
+
+func TestSIWCReauthClaimUsesDedicatedProxyOverride(t *testing.T) {
+	svc, _, _, account, stop := newSIWCProxyTestService()
+	defer stop()
+	account.Extra[OpenAISIWCProxyKey] = float64(9)
+	credentials := &twoFACredentialRepo{saved: &OpenAIReloginStoredCredentials{AccountID: 42, LoginEmail: "user@example.com", PasswordCiphertext: "ENC:password", TOTPSecretCiphertext: "ENC:totp"}}
+	reauth := NewOpenAISIWCReauthService(svc, &siwcReauthTaskRepo{}, credentials, nil, "worker-token")
+
+	_, err := reauth.CreateTask(context.Background(), 42)
+	require.NoError(t, err)
+	claim, err := reauth.ClaimTask(context.Background(), "worker-1")
+	require.NoError(t, err)
+	require.Equal(t, "socks5://u:p@siwc-proxy.example.com:1080", claim.ProxyURL)
+}
+
+func TestNormalizeOpenAISIWCProxyExtra(t *testing.T) {
+	cases := []struct {
+		name        string
+		platform    string
+		accountType string
+		extra       map[string]any
+		want        map[string]any
+		wantErr     bool
+	}{
+		{"keeps override for eligible account", PlatformOpenAI, AccountTypeOAuth, map[string]any{OpenAISIWCProxyKey: float64(9)}, map[string]any{OpenAISIWCProxyKey: int64(9)}, false},
+		{"rejects non-positive id", PlatformOpenAI, AccountTypeOAuth, map[string]any{OpenAISIWCProxyKey: 0}, nil, true},
+		{"rejects non-numeric id", PlatformOpenAI, AccountTypeOAuth, map[string]any{OpenAISIWCProxyKey: "proxy"}, nil, true},
+		{"drops override when type loses eligibility", PlatformOpenAI, AccountTypeAPIKey, map[string]any{OpenAISIWCProxyKey: int64(9)}, map[string]any{}, false},
+		{"explicit null clears the override", PlatformOpenAI, AccountTypeOAuth, map[string]any{OpenAISIWCProxyKey: nil}, map[string]any{}, false},
+		{"missing key is a no-op", PlatformOpenAI, AccountTypeOAuth, map[string]any{"other": true}, map[string]any{"other": true}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := normalizeOpenAISIWCProxyExtra(tc.platform, tc.accountType, tc.extra)
+			if tc.wantErr {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tc.want, got)
+		})
+	}
 }

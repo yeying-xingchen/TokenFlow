@@ -2,6 +2,8 @@ package admin
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
@@ -65,6 +67,7 @@ type DataAccount struct {
 	Credentials        map[string]any `json:"credentials"`
 	Extra              map[string]any `json:"extra,omitempty"`
 	ProxyKey           *string        `json:"proxy_key,omitempty"`
+	BPSProxyKeys       []string       `json:"bps_proxy_keys,omitempty"`
 	Concurrency        int            `json:"concurrency"`
 	Priority           int            `json:"priority"`
 	RateMultiplier     *float64       `json:"rate_multiplier,omitempty"`
@@ -95,6 +98,21 @@ type DataImportError struct {
 
 func buildProxyKey(protocol, host string, port int, username, password string) string {
 	return fmt.Sprintf("%s|%s|%d|%s|%s", strings.TrimSpace(protocol), strings.TrimSpace(host), port, strings.TrimSpace(username), strings.TrimSpace(password))
+}
+
+func buildBPSProxyKey(protocol, host string, port int, username, password string) string {
+	raw, _ := json.Marshal([]any{strings.TrimSpace(protocol), strings.TrimSpace(host), port, username, password})
+	return "v1:" + base64.RawURLEncoding.EncodeToString(raw)
+}
+
+func isBPSRequestProxyAccount(account *service.Account) bool {
+	if account == nil || account.Extra == nil {
+		return false
+	}
+	if _, explicit := account.Extra[service.OpenAIProxyModeKey]; explicit {
+		return false
+	}
+	return account.Extra[service.ExcelBPSProxyModeKey] == service.ExcelBPSProxyModeRequest
 }
 
 func (h *AccountHandler) ExportData(c *gin.Context) {
@@ -154,11 +172,15 @@ func (h *AccountHandler) ExportData(c *gin.Context) {
 	}
 
 	proxyKeyByID := make(map[int64]string, len(proxies))
+	bpsProxyKeyByID := make(map[int64]string, len(proxies))
+	proxyByID := make(map[int64]service.Proxy, len(proxies))
 	dataProxies := make([]DataProxy, 0, len(proxies))
 	for i := range proxies {
 		p := proxies[i]
 		key := buildProxyKey(p.Protocol, p.Host, p.Port, p.Username, p.Password)
 		proxyKeyByID[p.ID] = key
+		bpsProxyKeyByID[p.ID] = buildBPSProxyKey(p.Protocol, p.Host, p.Port, p.Username, p.Password)
+		proxyByID[p.ID] = p
 
 		var expiresAt *int64
 		if p.ExpiresAt != nil {
@@ -199,14 +221,38 @@ func (h *AccountHandler) ExportData(c *gin.Context) {
 			v := acc.ExpiresAt.Unix()
 			expiresAt = &v
 		}
+		extra := acc.Extra
+		var bpsProxyKeys []string
+		if isBPSRequestProxyAccount(&acc) {
+			extra = make(map[string]any, len(acc.Extra))
+			for key, value := range acc.Extra {
+				extra[key] = value
+			}
+			delete(extra, service.ExcelBPSProxyIDsKey)
+			if includeProxies {
+				for _, id := range acc.ExcelBPSRequestProxyIDs() {
+					proxy, ok := proxyByID[id]
+					if !ok {
+						response.BadRequest(c, "BPS request proxy not found")
+						return
+					}
+					if proxy.MihomoNodeID != "" {
+						response.BadRequest(c, "Mihomo node proxies cannot be exported as portable BPS request proxies")
+						return
+					}
+					bpsProxyKeys = append(bpsProxyKeys, bpsProxyKeyByID[id])
+				}
+			}
+		}
 		dataAccounts = append(dataAccounts, DataAccount{
 			Name:               acc.Name,
 			Notes:              acc.Notes,
 			Platform:           acc.Platform,
 			Type:               acc.Type,
 			Credentials:        acc.Credentials,
-			Extra:              acc.Extra,
+			Extra:              extra,
 			ProxyKey:           proxyKey,
+			BPSProxyKeys:       bpsProxyKeys,
 			Concurrency:        acc.Concurrency,
 			Priority:           acc.Priority,
 			RateMultiplier:     acc.RateMultiplier,
@@ -236,6 +282,14 @@ func (h *AccountHandler) ImportData(c *gin.Context) {
 		response.BadRequest(c, err.Error())
 		return
 	}
+	if _, observer := service.ObserverScope(c.Request.Context()); observer {
+		for i := range req.Data.Accounts {
+			if len(req.Data.Accounts[i].BPSProxyKeys) > 0 {
+				response.Forbidden(c, "observer scope cannot import BPS proxy bindings")
+				return
+			}
+		}
+	}
 
 	executeAdminIdempotentJSON(c, "admin.accounts.import_data", req, service.DefaultWriteIdempotencyTTL(), func(ctx context.Context) (any, error) {
 		return h.importData(ctx, req)
@@ -257,12 +311,28 @@ func (h *AccountHandler) importData(ctx context.Context, req DataImportRequest) 
 	}
 
 	proxyKeyToID := make(map[string]int64, len(existingProxies))
+	bpsProxyKeyToID := make(map[string]int64, len(existingProxies))
+	bpsProxyNodeByKey := make(map[string]string, len(existingProxies))
+	ambiguousBPSProxyKeys := make(map[string]bool)
+	registerBPSProxy := func(proxy service.Proxy) {
+		key := buildBPSProxyKey(proxy.Protocol, proxy.Host, proxy.Port, proxy.Username, proxy.Password)
+		if existingID, exists := bpsProxyKeyToID[key]; exists && existingID != proxy.ID {
+			ambiguousBPSProxyKeys[key] = true
+			delete(bpsProxyKeyToID, key)
+			return
+		}
+		if !ambiguousBPSProxyKeys[key] {
+			bpsProxyKeyToID[key] = proxy.ID
+			bpsProxyNodeByKey[key] = proxy.MihomoNodeID
+		}
+	}
 	// proxyNameToID 用于 backup_proxy_name 反查：DB 已有 + 本批次新建均会写入
 	proxyNameToID := make(map[string]int64, len(existingProxies))
 	for i := range existingProxies {
 		p := existingProxies[i]
 		key := buildProxyKey(p.Protocol, p.Host, p.Port, p.Username, p.Password)
 		proxyKeyToID[key] = p.ID
+		registerBPSProxy(p)
 		if p.Name != "" {
 			proxyNameToID[p.Name] = p.ID
 		}
@@ -374,6 +444,7 @@ func (h *AccountHandler) importData(ctx context.Context, req DataImportRequest) 
 			continue
 		}
 		proxyKeyToID[key] = created.ID
+		registerBPSProxy(*created)
 		// 把新建代理的 name 也加入反查表，供后续批内代理引用
 		if created.Name != "" {
 			proxyNameToID[created.Name] = created.ID
@@ -412,6 +483,11 @@ func (h *AccountHandler) importData(ctx context.Context, req DataImportRequest) 
 				Name:    item.Name,
 				Message: err.Error(),
 			})
+			continue
+		}
+		if err := restoreBPSRequestProxyIDs(&item, bpsProxyKeyToID, bpsProxyNodeByKey, ambiguousBPSProxyKeys); err != nil {
+			result.AccountFailed++
+			result.Errors = append(result.Errors, DataImportError{Kind: "account", Name: item.Name, Message: err.Error()})
 			continue
 		}
 
@@ -575,18 +651,20 @@ func (h *AccountHandler) resolveExportProxies(ctx context.Context, accounts []se
 	seen := make(map[int64]struct{})
 	ids := make([]int64, 0)
 	for i := range accounts {
-		if accounts[i].ProxyID == nil {
-			continue
+		accountIDs := []int64{}
+		if accounts[i].ProxyID != nil && *accounts[i].ProxyID > 0 {
+			accountIDs = append(accountIDs, *accounts[i].ProxyID)
 		}
-		id := *accounts[i].ProxyID
-		if id <= 0 {
-			continue
+		if isBPSRequestProxyAccount(&accounts[i]) {
+			accountIDs = append(accountIDs, accounts[i].ExcelBPSRequestProxyIDs()...)
 		}
-		if _, ok := seen[id]; ok {
-			continue
+		for _, id := range accountIDs {
+			if _, ok := seen[id]; ok {
+				continue
+			}
+			seen[id] = struct{}{}
+			ids = append(ids, id)
 		}
-		seen[id] = struct{}{}
-		ids = append(ids, id)
 	}
 	if len(ids) == 0 {
 		return []service.Proxy{}, nil

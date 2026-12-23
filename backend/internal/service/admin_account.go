@@ -25,20 +25,20 @@ var errRetiredPlatform = infraerrors.BadRequest("RETIRED_PLATFORM", "this platfo
 var errRetiredModel = infraerrors.BadRequest("RETIRED_MODEL", "this model has been retired")
 
 func retiredAdminPlatform(platform string) bool {
-	return domain.IsCNProviderPlatform(strings.ToLower(strings.TrimSpace(platform)))
+	return domain.IsRetiredPlatform(platform)
 }
 
-func validateAccountModelSettings(credentials, extra map[string]any) error {
+func validateAccountModelSettings(platform string, credentials, extra map[string]any) error {
 	for _, key := range []string{"model_mapping", "compact_model_mapping"} {
 		for model, target := range stringMappingFromRaw(credentials[key]) {
-			if domain.IsRetiredModel(model) || domain.IsRetiredModel(target) {
+			if domain.IsRetiredModelForPlatform(platform, model) || domain.IsRetiredModelForPlatform(platform, target) {
 				return errRetiredModel
 			}
 		}
 	}
 	if _, ok := extra[OllamaCloudAllowedModelsExtraKey]; ok {
 		for _, model := range ollamaCloudOutboundModelNames(&Account{Extra: extra}) {
-			if domain.IsRetiredModel(model) {
+			if domain.IsRetiredModelForPlatform(platform, model) {
 				return errRetiredModel
 			}
 		}
@@ -286,7 +286,7 @@ func (s *adminServiceImpl) DuplicateAccount(ctx context.Context, id int64, actor
 	if retiredAdminPlatform(source.Platform) {
 		return nil, errRetiredPlatform
 	}
-	if err := validateAccountModelSettings(source.Credentials, source.Extra); err != nil {
+	if err := validateAccountModelSettings(source.Platform, source.Credentials, source.Extra); err != nil {
 		return nil, err
 	}
 	if source.IsCredentialShadow() {
@@ -607,7 +607,7 @@ func (s *adminServiceImpl) CreateAccount(ctx context.Context, input *CreateAccou
 	if retiredAdminPlatform(input.Platform) {
 		return nil, errRetiredPlatform
 	}
-	if err := validateAccountModelSettings(input.Credentials, input.Extra); err != nil {
+	if err := validateAccountModelSettings(input.Platform, input.Credentials, input.Extra); err != nil {
 		return nil, err
 	}
 	accountExtra, err := normalizeOpenAILongContextBillingExtra(input.Platform, input.Extra)
@@ -623,6 +623,10 @@ func (s *adminServiceImpl) CreateAccount(ctx context.Context, input *CreateAccou
 		return nil, err
 	}
 	accountExtra, err = normalizeOpenAIAutoResetCreditExtra(input.Platform, input.Type, false, accountExtra)
+	if err != nil {
+		return nil, err
+	}
+	accountExtra, err = normalizeOpenAISIWCProxyExtra(input.Platform, input.Type, accountExtra)
 	if err != nil {
 		return nil, err
 	}
@@ -726,7 +730,7 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 	if retiredAdminPlatform(account.Platform) {
 		return nil, errRetiredPlatform
 	}
-	if err := validateAccountModelSettings(input.Credentials, input.Extra); err != nil {
+	if err := validateAccountModelSettings(account.Platform, input.Credentials, input.Extra); err != nil {
 		return nil, err
 	}
 	if account.Platform == PlatformTypeSafe && input.Type != "" && input.Type != AccountTypeAPIKey {
@@ -758,6 +762,10 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 			return nil, err
 		}
 		normalizedExtra, err = normalizeOpenAIAutoResetCreditExtra(account.Platform, effectiveType, account.IsShadow(), normalizedExtra)
+		if err != nil {
+			return nil, err
+		}
+		normalizedExtra, err = normalizeOpenAISIWCProxyExtra(account.Platform, effectiveType, normalizedExtra)
 		if err != nil {
 			return nil, err
 		}
@@ -1203,6 +1211,16 @@ func (s *adminServiceImpl) UpdateAccountExtra(ctx context.Context, id int64, upd
 			}
 		}
 	}
+	if _, exists := updates[OpenAISIWCProxyKey]; exists {
+		account, err := loadAccount()
+		if err != nil {
+			return err
+		}
+		updates, err = normalizeOpenAISIWCProxyExtra(account.Platform, account.Type, updates)
+		if err != nil {
+			return err
+		}
+	}
 	if len(updates) == 0 {
 		return nil
 	}
@@ -1212,9 +1230,6 @@ func (s *adminServiceImpl) UpdateAccountExtra(ctx context.Context, id int64, upd
 // BulkUpdateAccounts updates multiple accounts in one request.
 // It merges credentials/extra keys instead of overwriting the whole object.
 func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUpdateAccountsInput) (*BulkUpdateAccountsResult, error) {
-	if err := validateAccountModelSettings(input.Credentials, input.Extra); err != nil {
-		return nil, err
-	}
 	// Managed probe/session state may only enter through dedicated typed endpoints.
 	input.Extra = sanitizedCodexFingerprintExtraUpdates(input.Extra)
 	input.Extra = stripOpenAIAutoResetCreditManagedExtra(input.Extra, true)
@@ -1278,9 +1293,14 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 				return nil, errRetiredPlatform
 			}
 			targetsByID[account.ID] = account
+			if err := validateAccountModelSettings(account.Platform, input.Credentials, input.Extra); err != nil {
+				return nil, err
+			}
 		}
 	}
-	if _, exists := input.Extra[OpenAISIWCEnabledKey]; exists {
+	_, hasSIWCEnabled := input.Extra[OpenAISIWCEnabledKey]
+	_, hasSIWCProxy := input.Extra[OpenAISIWCProxyKey]
+	if hasSIWCEnabled || hasSIWCProxy {
 		if s.siwcService == nil {
 			return nil, infraerrors.ServiceUnavailable("OPENAI_SIWC_UNAVAILABLE", "SIWC credential storage is unavailable")
 		}

@@ -18,6 +18,10 @@ import (
 
 const OpenAISIWCEnabledKey = "openai_siwc"
 
+// OpenAISIWCProxyKey 存储账号为 SIWC 授权单独指定的代理 ID；
+// 未设置时 SIWC 授权/刷新沿用账号自身代理。
+const OpenAISIWCProxyKey = "siwc_proxy_id"
+
 type OpenAISIWCRepository interface {
 	SIWCRegistration(context.Context, int64, string) (string, string, error)
 	GetSIWCCredentials(context.Context, int64) (string, error)
@@ -81,6 +85,21 @@ func (a *Account) IsSIWCEnabled() bool {
 	return isSIWCEligibleAccount(a) && a.Extra[OpenAISIWCEnabledKey] == true
 }
 
+// SIWCProxyID 返回账号为 SIWC 授权单独配置的代理 ID；未设置或非法时返回 nil。
+func (a *Account) SIWCProxyID() *int64 {
+	if a == nil || a.Extra == nil {
+		return nil
+	}
+	raw, exists := a.Extra[OpenAISIWCProxyKey]
+	if !exists || raw == nil {
+		return nil
+	}
+	if id := int64(parseExtraInt(raw)); id > 0 {
+		return &id
+	}
+	return nil
+}
+
 func (s *OpenAISIWCService) accountFor(ctx context.Context, id int64) (*Account, error) {
 	if s == nil || s.accountRepo == nil {
 		return nil, infraerrors.ServiceUnavailable("OPENAI_SIWC_UNAVAILABLE", "SIWC account storage is unavailable")
@@ -110,6 +129,16 @@ func (s *OpenAISIWCService) reauthProxyURL(ctx context.Context, proxyID *int64) 
 		return "", nil
 	}
 	return proxy.URL(), nil
+}
+
+// authorizationProxyURL 解析 SIWC 授权流量（浏览器重登、回调换 token、令牌刷新）
+// 的出站代理：账号级 siwc_proxy_id 覆盖优先，否则沿用账号代理。
+func (s *OpenAISIWCService) authorizationProxyURL(ctx context.Context, account *Account) (string, error) {
+	proxyID := account.ProxyID
+	if override := account.SIWCProxyID(); override != nil {
+		proxyID = override
+	}
+	return s.reauthProxyURL(ctx, proxyID)
 }
 
 func (s *OpenAISIWCService) readSIWCGrant(ctx context.Context, id int64) (string, *siwcGrant, error) {
@@ -156,7 +185,7 @@ func (s *OpenAISIWCService) BeginSIWCAuthorization(ctx context.Context, id int64
 	if err != nil {
 		return nil, err
 	}
-	proxy, err := s.reauthProxyURL(ctx, account.ProxyID)
+	proxy, err := s.authorizationProxyURL(ctx, account)
 	if err != nil {
 		return nil, err
 	}
@@ -313,6 +342,18 @@ func (s *OpenAISIWCService) ValidateBulkSIWCUpdate(ctx context.Context, input *B
 	if input == nil {
 		return nil
 	}
+	rawProxy, existsProxy := input.Extra[OpenAISIWCProxyKey]
+	if existsProxy {
+		if rawProxy != nil && parseExtraInt(rawProxy) <= 0 {
+			return infraerrors.BadRequest("OPENAI_SIWC_PROXY_INVALID", "siwc_proxy_id must be a positive proxy ID")
+		}
+		for _, accountID := range input.AccountIDs {
+			account, ok := targetsByID[accountID]
+			if !ok || !isSIWCEligibleAccount(account) {
+				return invalidBulkOpenAITarget(accountID, "siwc_proxy_id requires an OpenAI OAuth parent account")
+			}
+		}
+	}
 	raw, exists := input.Extra[OpenAISIWCEnabledKey]
 	if !exists {
 		return nil
@@ -341,6 +382,50 @@ func (s *OpenAISIWCService) ValidateBulkSIWCUpdate(ctx context.Context, input *B
 		}
 	}
 	return nil
+}
+
+// ValidateOpenAISIWCProxyExtra 校验 SIWC 授权代理覆盖值：仅 OpenAI OAuth 父账号可携带，
+// 显式值必须为正整数代理 ID。
+func ValidateOpenAISIWCProxyExtra(platform, accountType string, extra map[string]any) error {
+	raw, exists := extra[OpenAISIWCProxyKey]
+	if !exists {
+		return nil
+	}
+	if platform != PlatformOpenAI || accountType != AccountTypeOAuth {
+		return infraerrors.BadRequest("OPENAI_SIWC_PROXY_INVALID", "siwc_proxy_id is only supported on OpenAI OAuth accounts")
+	}
+	if raw == nil {
+		return nil
+	}
+	if parseExtraInt(raw) > 0 {
+		return nil
+	}
+	return infraerrors.BadRequest("OPENAI_SIWC_PROXY_INVALID", "siwc_proxy_id must be a positive proxy ID")
+}
+
+// normalizeOpenAISIWCProxyExtra 归一化 SIWC 授权代理覆盖值：类型变更失去 SIWC 资格时
+// 静默剔除该键（避免历史值阻塞账号类型切换），显式非法值直接拒绝，合法值统一存为 int64。
+func normalizeOpenAISIWCProxyExtra(platform, accountType string, extra map[string]any) (map[string]any, error) {
+	if extra == nil {
+		return extra, nil
+	}
+	raw, exists := extra[OpenAISIWCProxyKey]
+	if !exists {
+		return extra, nil
+	}
+	if platform != PlatformOpenAI || accountType != AccountTypeOAuth {
+		delete(extra, OpenAISIWCProxyKey)
+		return extra, nil
+	}
+	if raw == nil {
+		delete(extra, OpenAISIWCProxyKey)
+		return extra, nil
+	}
+	if err := ValidateOpenAISIWCProxyExtra(platform, accountType, extra); err != nil {
+		return nil, err
+	}
+	extra[OpenAISIWCProxyKey] = int64(parseExtraInt(raw))
+	return extra, nil
 }
 
 var siwcRefreshLocks sync.Map
@@ -410,7 +495,7 @@ func (s *OpenAISIWCService) SIWCAccessToken(ctx context.Context, account *Accoun
 	if !ok {
 		return "", errors.New("SIWC token client is unavailable")
 	}
-	proxy, err := s.reauthProxyURL(refreshCtx, fresh.ProxyID)
+	proxy, err := s.authorizationProxyURL(refreshCtx, fresh)
 	if err != nil {
 		return "", err
 	}

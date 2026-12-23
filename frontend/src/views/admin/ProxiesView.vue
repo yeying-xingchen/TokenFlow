@@ -88,6 +88,25 @@
       </template>
 
       <template #table>
+        <details class="mb-4 overflow-hidden rounded-xl border border-gray-200 bg-white dark:border-dark-600 dark:bg-dark-800" data-testid="mihomo-ip-management">
+          <summary class="flex cursor-pointer items-center justify-between px-4 py-3 text-sm font-semibold">
+            <span>Mihomo / BPS IP</span>
+            <span class="text-xs font-normal text-gray-500">{{ t('admin.accounts.openai.excelBPSProxySourceMihomo') }}</span>
+          </summary>
+          <div class="border-t border-gray-100 p-4 dark:border-dark-700">
+            <nav class="mb-5 flex flex-wrap gap-2" aria-label="Mihomo">
+              <button
+                v-for="item in mihomoSections"
+                :key="item.value"
+                type="button"
+                class="rounded-lg px-3 py-1.5 text-sm"
+                :class="mihomoSection === item.value ? 'bg-primary-100 text-primary-700 dark:bg-primary-900/30 dark:text-primary-300' : 'bg-gray-100 text-gray-600 dark:bg-dark-700 dark:text-gray-300'"
+                @click="mihomoSection = item.value"
+              >{{ item.label }}</button>
+            </nav>
+            <MihomoSettings :section="mihomoSection" />
+          </div>
+        </details>
         <div ref="proxyTableRef" class="flex min-h-0 flex-1 flex-col overflow-hidden">
         <DataTable
           :columns="columns"
@@ -981,6 +1000,7 @@ import { adminAPI } from '@/api/admin'
 import type { Proxy, ProxyAccountSummary, ProxyProtocol, ProxyQualityCheckResult } from '@/types'
 import type { Column } from '@/components/common/types'
 import AppLayout from '@/components/layout/AppLayout.vue'
+import MihomoSettings from '@/views/admin/settings/MihomoSettings.vue'
 import TablePageLayout from '@/components/layout/TablePageLayout.vue'
 import DataTable from '@/components/common/DataTable.vue'
 import Pagination from '@/components/common/Pagination.vue'
@@ -1052,6 +1072,13 @@ const visiblePasswordIds = reactive(new Set<number>())
 const copyMenuProxyId = ref<number | null>(null)
 const loading = ref(false)
 const searchQuery = ref('')
+const mihomoSection = ref<'subscriptions' | 'dynamic' | 'nodes' | 'kernel'>('subscriptions')
+const mihomoSections = [
+  { value: 'subscriptions' as const, label: '订阅 / Subscriptions' },
+  { value: 'dynamic' as const, label: '动态代理 / Dynamic' },
+  { value: 'nodes' as const, label: '节点 / Nodes' },
+  { value: 'kernel' as const, label: '内核与规则 / Kernel' }
+]
 const filters = reactive({
   protocol: '',
   status: ''

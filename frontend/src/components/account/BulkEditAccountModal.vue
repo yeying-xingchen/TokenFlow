@@ -67,6 +67,28 @@
         </div>
       </div>
 
+      <div v-if="allOpenAIOAuthOnly" class="border-t border-gray-200 pt-4 dark:border-dark-600">
+        <div class="mb-3 flex items-center justify-between gap-4">
+          <div>
+            <label class="input-label mb-0" for="bulk-edit-excel-bps-enabled">{{ t('admin.accounts.openai.excelBPS') }}</label>
+            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{ t('admin.accounts.openai.excelBPSDesc') }}</p>
+          </div>
+          <input
+            id="bulk-edit-excel-bps-enabled"
+            v-model="enableExcelBPS"
+            type="checkbox"
+            data-testid="bulk-edit-excel-bps-enabled"
+            class="rounded border-gray-300 text-primary-600 focus:ring-primary-500"
+          />
+        </div>
+        <ExcelBPSAccountSettings
+          v-if="enableExcelBPS"
+          v-model="bpsConfig"
+          :proxies="props.proxies"
+          :groups="props.groups"
+        />
+      </div>
+
       <!-- OpenAI passthrough -->
       <div
         v-if="allOpenAIPassthroughCapable"
@@ -1701,6 +1723,8 @@ import {
   resolveOpenAIWSModeHintKey
 } from '@/utils/openaiWsMode'
 import type { OpenAIWSMode } from '@/utils/openaiWsMode'
+import ExcelBPSAccountSettings from '@/components/account/ExcelBPSAccountSettings.vue'
+import { applyBPSAccountExtra, bpsAccountConfigError, newBPSAccountConfig } from '@/utils/accountExcelBPS'
 interface Props {
   show: boolean
   accountIds: number[]
@@ -1850,6 +1874,8 @@ const enableStatus = ref(false)
 const enableGroups = ref(false)
 const enableOpenAIPassthrough = ref(false)
 const enableSIWC = ref(false)
+const enableExcelBPS = ref(false)
+const bpsConfig = ref(newBPSAccountConfig())
 const enableOpenAIPassthroughModelFilter = ref(false)
 const enableOpenAIFlattenNamespaces = ref(false)
 const enableOpenAILongContextBilling = ref(false)
@@ -2194,6 +2220,10 @@ const buildUpdatePayload = (): Record<string, unknown> | null => {
     ensureExtra().openai_siwc = siwcMode.value === 'enable'
   }
 
+  if (enableExcelBPS.value && allOpenAIOAuthOnly.value) {
+    updates.extra = applyBPSAccountExtra(ensureExtra(), bpsConfig.value, true)
+  }
+
   if (enableOpenAIPassthrough.value) {
     const extra = ensureExtra()
     extra.openai_passthrough = openaiPassthroughEnabled.value
@@ -2440,6 +2470,7 @@ const handleSubmit = async () => {
   const hasAnyFieldEnabled =
     enableBaseUrl.value ||
     (enableSIWC.value && allOpenAIOAuthOnly.value) ||
+    (enableExcelBPS.value && allOpenAIOAuthOnly.value) ||
     enableOpenAIPassthrough.value ||
     (enableOpenAIPassthroughModelFilter.value && allOpenAIPassthroughCapable.value) ||
     enableOpenAIFlattenNamespaces.value ||
@@ -2473,6 +2504,13 @@ const handleSubmit = async () => {
   if (!hasAnyFieldEnabled) {
     appStore.showError(t('admin.accounts.bulkEdit.noFieldsSelected'))
     return
+  }
+  if (enableExcelBPS.value && allOpenAIOAuthOnly.value) {
+    const bpsError = bpsAccountConfigError(bpsConfig.value)
+    if (bpsError) {
+      appStore.showError(t(bpsError))
+      return
+    }
   }
 
   // base_url 现在也会作用于 Grok OAuth 订阅账号的转发端点；坏值会让请求期
@@ -2614,6 +2652,8 @@ watch(
       enableGroups.value = false
       enableOpenAIPassthrough.value = false
       enableSIWC.value = false
+      enableExcelBPS.value = false
+      bpsConfig.value = newBPSAccountConfig()
       enableOpenAIPassthroughModelFilter.value = false
       enableOpenAIFlattenNamespaces.value = false
       enableOpenAILongContextBilling.value = false

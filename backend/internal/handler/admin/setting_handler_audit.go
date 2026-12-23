@@ -712,6 +712,13 @@ func intValueOrDefault(value *int, fallback int) int {
 	return *value
 }
 
+func stringValueOrDefault(value *string, fallback string) string {
+	if value == nil {
+		return fallback
+	}
+	return *value
+}
+
 func boolValueOrDefault(value *bool, fallback bool) bool {
 	if value == nil {
 		return fallback

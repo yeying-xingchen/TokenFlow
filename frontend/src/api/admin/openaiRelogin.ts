@@ -61,3 +61,7 @@ export async function getCredentialEncryption(): Promise<{ configured: boolean; 
 export async function saveTwoFACredentialConfig(accountId: number, entry: OpenAIReloginCredentials, options?: { signal?: AbortSignal }): Promise<void> {
   await apiClient.put(`/admin/accounts/${accountId}/openai-reauth/email`, entry, options)
 }
+
+export async function startExcelReauth(accountId: number): Promise<{ id: number; status: string; stage?: string }> {
+  return (await apiClient.post(`/admin/accounts/${accountId}/openai-reauth`, { oauth_profile: 'excel' })).data
+}

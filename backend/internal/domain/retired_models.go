@@ -2,7 +2,51 @@ package domain
 
 import "strings"
 
-// IsRetiredModel matches model families and provider namespaces on compatible
+// retiredPlatformNames contains provider/platform identifiers that must no
+// longer be created or used for routing. Keep this separate from the model
+// matcher: an aggregator may legitimately expose a model whose name contains
+// a retired provider family, while the retired provider itself must remain
+// blocked.
+var retiredPlatformNames = map[string]struct{}{
+	PlatformKimi: {}, PlatformZhipu: {}, PlatformDeepseek: {}, PlatformMiniMax: {},
+	"moonshot": {}, "moonshotai": {}, "zhipuai": {}, "zai": {}, "bigmodel": {},
+	"qwen": {}, "dashscope": {}, "alibaba": {}, "alibabacloud": {}, "tongyi": {},
+	"doubao": {}, "bytedance": {}, "volcengine": {}, "seed": {}, "seedance": {},
+	"seedream": {}, "hunyuan": {}, "tencent": {}, "baichuan": {}, "baichuanai": {},
+	"ernie": {}, "baidu": {}, "wenxin": {}, "mimo": {}, "xiaomi": {},
+	"internlm": {}, "internvl": {}, "stepfun": {}, "iflytek": {}, "xfyun": {},
+	"kling": {}, "kuaishou": {}, "kolors": {}, "huawei": {}, "pangu": {},
+	"sensenova": {}, "spark": {}, "sparkdesk": {},
+}
+
+// IsRetiredPlatform reports whether an identifier belongs to a retired
+// domestic-model provider. It intentionally recognizes aliases that may have
+// been stored before the provider catalog was removed.
+func IsRetiredPlatform(platform string) bool {
+	platform = strings.ToLower(strings.TrimSpace(platform))
+	if platform == "" {
+		return false
+	}
+	if _, ok := retiredPlatformNames[platform]; ok {
+		return true
+	}
+	return IsRetiredModel(platform)
+}
+
+// IsRetiredModelForPlatform applies the retired-model policy with the owning
+// platform in view. Ollama Cloud is the one catalog that intentionally hosts
+// models from retired provider families (for example qwen3.5); native provider
+// platforms and every other gateway still reject those model IDs.
+func IsRetiredModelForPlatform(platform, model string) bool {
+	switch strings.ToLower(strings.TrimSpace(platform)) {
+	case PlatformOllamaCloud:
+		return false
+	default:
+		return IsRetiredModel(model)
+	}
+}
+
+// IsRetiredModel matches model families and provider namespaces on ordinary
 // gateways. Match complete names or versioned prefixes, so aliases such as
 // "kimiya" and "hybrid" stay available. Check each segment for nested IDs
 // like openrouter/moonshotai/kimi-k2:free and models/qwen3-coder.

@@ -4,7 +4,7 @@
  */
 
 import { apiClient } from '../client'
-import { isAvailableModel } from '@/constants/retiredModels'
+import { isRetiredModelForPlatform } from '@/constants/retiredModels'
 import type { BillingMode, ChannelStatus, BillingModelSource } from '@/constants/channel'
 
 export type { BillingMode } from '@/constants/channel'
@@ -206,7 +206,7 @@ export async function syncPricingModels(platform: string): Promise<SyncPricingMo
   const { data } = await apiClient.get<SyncPricingModelsResult>('/admin/channels/pricing/sync-models', {
     params: { platform }
   })
-  return { ...data, models: (data.models ?? []).filter(isAvailableModel) }
+  return { ...data, models: (data.models ?? []).filter(model => !isRetiredModelForPlatform(platform, model)) }
 }
 
 const channelsAPI = { list, getById, create, update, remove, getModelDefaultPricing, syncPricingModels }

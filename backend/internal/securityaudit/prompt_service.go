@@ -349,10 +349,7 @@ func (s *PromptService) resolveProbeEndpoint(input UpdateEndpoint) (ActiveEndpoi
 			}
 		}
 	}
-	model := strings.TrimSpace(input.Model)
-	if model == "" {
-		model = DefaultGuardModel
-	}
+	model := normalizeGuardModel(input.Model)
 	timeout := input.TimeoutMS
 	if timeout == 0 {
 		timeout = DefaultTimeoutMS

@@ -20,6 +20,9 @@ func ProvideAdminHandlers(
 	backupHandler *admin.BackupHandler,
 	oauthHandler *admin.OAuthHandler,
 	openaiOAuthHandler *admin.OpenAIOAuthHandler,
+	openaiOAuthReauthHandler *admin.OpenAIOAuthReauthHandler,
+	bpsConfigHandler *admin.BPSConfigHandler,
+	adminService service.AdminService,
 	openaiReloginHandler *admin.OpenAIReloginHandler,
 	openaiSIWCHandler *admin.OpenAISIWCHandler,
 	openaiSIWCReauthHandler *admin.OpenAISIWCReauthHandler,
@@ -42,6 +45,9 @@ func ProvideAdminHandlers(
 	pluginHandler *admin.PluginHandler,
 	apiKeyHandler *admin.AdminAPIKeyHandler,
 	scheduledTestHandler *admin.ScheduledTestHandler,
+	pelicanGroupTestHandler *admin.PelicanGroupTestHandler,
+	pelicanQuestionBankHandler *admin.PelicanQuestionBankHandler,
+	taskCenterHandler *admin.TaskCenterHandler,
 	channelHandler *admin.ChannelHandler,
 	channelMonitorHandler *admin.ChannelMonitorHandler,
 	channelMonitorTemplateHandler *admin.ChannelMonitorRequestTemplateHandler,
@@ -61,6 +67,7 @@ func ProvideAdminHandlers(
 	accountHandler.SetOpenCodeGoUsageService(opencodeGoUsage)
 	accountHandler.SetClaudeResetCreditService(claudeResetCredits)
 	openaiSIWCHandler.SetReauthService(openaiSIWCReauthService)
+	systemHandler.SetMihomoNodeChecker(adminService)
 	return &AdminHandlers{
 		Dashboard:              dashboardHandler,
 		User:                   userHandler,
@@ -71,6 +78,8 @@ func ProvideAdminHandlers(
 		Backup:                 backupHandler,
 		OAuth:                  oauthHandler,
 		OpenAIOAuth:            openaiOAuthHandler,
+		OpenAIOAuthReauth:      openaiOAuthReauthHandler,
+		AccountOps:             bpsConfigHandler,
 		OpenAIRelogin:          openaiReloginHandler,
 		OpenAISIWC:             openaiSIWCHandler,
 		OpenAISIWCReauth:       openaiSIWCReauthHandler,
@@ -92,6 +101,9 @@ func ProvideAdminHandlers(
 		Plugin:                 pluginHandler,
 		APIKey:                 apiKeyHandler,
 		ScheduledTest:          scheduledTestHandler,
+		PelicanGroupTest:       pelicanGroupTestHandler,
+		PelicanQuestionBank:    pelicanQuestionBankHandler,
+		TaskCenter:             taskCenterHandler,
 		Channel:                channelHandler,
 		ChannelMonitor:         channelMonitorHandler,
 		ChannelMonitorTemplate: channelMonitorTemplateHandler,
@@ -213,6 +225,7 @@ func ProvideHandlers(
 	modelPlazaHandler *ModelPlazaHandler,
 	asyncImageHandler *AsyncImageHandler,
 	batchImageHandler *BatchImageHandler,
+	pelicanShowcaseHandler *PelicanShowcaseHandler,
 	_ *service.IdempotencyCoordinator,
 	_ *service.IdempotencyCleanupService,
 	_ *service.OpenAIQuotaAutoResetService,
@@ -240,6 +253,7 @@ func ProvideHandlers(
 		ModelPlaza:       modelPlazaHandler,
 		AsyncImage:       asyncImageHandler,
 		BatchImage:       batchImageHandler,
+		PelicanShowcase:  pelicanShowcaseHandler,
 	}
 }
 
@@ -265,6 +279,7 @@ var ProviderSet = wire.NewSet(
 	NewPaymentWebhookHandler,
 	NewAvailableChannelHandler,
 	NewModelPlazaHandler,
+	NewPelicanShowcaseHandler,
 	NewAsyncImageHandler,
 	ProvideBatchImageHandler,
 
@@ -278,6 +293,8 @@ var ProviderSet = wire.NewSet(
 	admin.NewBackupHandler,
 	admin.NewOAuthHandler,
 	admin.NewOpenAIOAuthHandler,
+	admin.NewOpenAIOAuthReauthHandler,
+	admin.NewBPSConfigHandler,
 	admin.NewOpenAIReloginHandler,
 	admin.NewOpenAISIWCHandler,
 	admin.NewOpenAISIWCReauthHandler,
@@ -299,6 +316,9 @@ var ProviderSet = wire.NewSet(
 	admin.NewPluginHandler,
 	admin.NewAdminAPIKeyHandler,
 	admin.NewScheduledTestHandler,
+	admin.NewPelicanGroupTestHandler,
+	admin.NewPelicanQuestionBankHandler,
+	admin.NewTaskCenterHandler,
 	admin.NewChannelHandler,
 	admin.NewChannelMonitorHandler,
 	admin.NewChannelMonitorRequestTemplateHandler,

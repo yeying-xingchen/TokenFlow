@@ -426,23 +426,51 @@
         </div>
       </div>
 
-      <div v-if="form.platform === 'openai' && accountCategory === 'oauth-based'">
-        <button
-          type="button"
-          class="flex items-center gap-3 rounded-lg border-2 p-3 text-left transition-all"
-          :class="openaiTwoFA ? 'border-green-500 bg-green-50 dark:bg-green-900/20' : 'border-gray-200 dark:border-dark-600'"
-          data-testid="openai-two-fa-method"
-          @click="openaiTwoFA = !openaiTwoFA"
-        >
-          <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-green-500 text-white">
-            <Icon name="shield" size="sm" />
+      <div v-if="form.platform === 'openai' && accountCategory === 'oauth-based'" class="space-y-3">
+        <div class="grid gap-3 sm:grid-cols-2">
+          <div data-testid="openai-two-fa" @click.self="openaiTwoFA = !openaiTwoFA; openaiBPSOAuth = false">
+          <button
+            type="button"
+            class="flex h-full w-full items-center gap-3 rounded-lg border-2 p-3 text-left transition-all"
+            :class="openaiTwoFA ? 'border-green-500 bg-green-50 dark:bg-green-900/20' : 'border-gray-200 dark:border-dark-600'"
+            data-testid="openai-two-fa-method"
+            @click="openaiTwoFA = !openaiTwoFA; openaiBPSOAuth = false"
+          >
+            <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-green-500 text-white">
+              <Icon name="shield" size="sm" />
+            </div>
+            <div>
+              <span class="block text-sm font-medium text-gray-900 dark:text-white">2FA</span>
+              <span class="text-xs text-gray-500 dark:text-gray-400">{{ t('openaiRelogin.twoFA.label') }}</span>
+            </div>
+          </button>
           </div>
-          <div>
-            <span class="block text-sm font-medium text-gray-900 dark:text-white">2FA</span>
-            <span class="text-xs text-gray-500 dark:text-gray-400">{{ t('openaiRelogin.twoFA.label') }}</span>
-          </div>
-        </button>
+          <button
+            type="button"
+            class="flex items-center gap-3 rounded-lg border-2 p-3 text-left transition-all"
+            :class="openaiBPSOAuth ? 'border-green-500 bg-green-50 dark:bg-green-900/20' : 'border-gray-200 dark:border-dark-600'"
+            data-testid="openai-bps-oauth"
+            @click="openaiBPSOAuth = !openaiBPSOAuth; openaiTwoFA = false; bpsConfig.enabled = openaiBPSOAuth"
+          >
+            <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-green-500 text-white">
+              <Icon name="link" size="sm" />
+            </div>
+            <div>
+              <span class="block text-sm font-medium text-gray-900 dark:text-white">BPS OAuth</span>
+              <span class="text-xs text-gray-500 dark:text-gray-400">{{ t('admin.accounts.oauth.openai.excelTypeDesc') }}</span>
+            </div>
+          </button>
+        </div>
         <p v-if="isOpenAITwoFA" class="input-hint">{{ t('openaiRelogin.twoFA.nameHint') }}</p>
+        <p v-if="isOpenAIBPSOAuth" class="input-hint">{{ t('admin.accounts.oauth.openai.excelLoginHint') }}</p>
+        <ExcelBPSAccountSettings v-model="bpsConfig" :proxies="props.proxies" :groups="props.groups" />
+        <AccountAutoBPSSection
+          v-if="!isOpenAIBPSOAuth"
+          v-model:draft="autoBPS.draft.value"
+          :groups="props.groups"
+          :loading="autoBPS.loading.value"
+          :load-error="autoBPS.loadError.value"
+        />
       </div>
 
       <!-- Account Type Selection (Grok) -->
@@ -3870,6 +3898,7 @@
         v-else
         ref="oauthFlowRef"
         :add-method="form.platform === 'anthropic' ? addMethod : 'oauth'"
+        :excel-oauth="isOpenAIBPSOAuth"
         :auth-url="currentAuthUrl"
         :session-id="currentSessionId"
         :loading="currentOAuthLoading"
@@ -3879,12 +3908,12 @@
         :allow-multiple="form.platform === 'anthropic'"
         :show-cookie-option="form.platform === 'anthropic'"
         :show-refresh-token-option="form.platform === 'openai' || form.platform === 'antigravity' || form.platform === 'grok'"
-        :show-mobile-refresh-token-option="form.platform === 'openai'"
+        :show-mobile-refresh-token-option="form.platform === 'openai' && !isOpenAIBPSOAuth"
         :show-session-token-option="false"
         :show-access-token-option="false"
-        :show-codex-session-import-option="form.platform === 'openai'"
-        :show-agent-identity-option="form.platform === 'openai'"
-        :show-codex-pat-option="form.platform === 'openai'"
+        :show-codex-session-import-option="form.platform === 'openai' && !isOpenAIBPSOAuth"
+        :show-agent-identity-option="form.platform === 'openai' && !isOpenAIBPSOAuth"
+        :show-codex-pat-option="form.platform === 'openai' && !isOpenAIBPSOAuth"
         :show-sso-option="form.platform === 'grok'"
         :show-email-password-option="false"
         :show-manual-option="true"
@@ -4238,7 +4267,11 @@ import {
   type AddMethod,
   type AuthInputMethod
 } from '@/composables/useAccountOAuth'
-import { useOpenAIOAuth } from '@/composables/useOpenAIOAuth'
+import { useOpenAIOAuth, OPENAI_EXCEL_OAUTH_CLIENT_ID } from '@/composables/useOpenAIOAuth'
+import { useAccountAutoBPS } from '@/composables/useAccountAutoBPS'
+import ExcelBPSAccountSettings from '@/components/account/ExcelBPSAccountSettings.vue'
+import AccountAutoBPSSection from '@/components/account/AccountAutoBPSSection.vue'
+import { applyBPSAccountExtra, bpsAccountConfigError, newBPSAccountConfig } from '@/utils/accountExcelBPS'
 import { useGeminiOAuth } from '@/composables/useGeminiOAuth'
 import { useAntigravityOAuth } from '@/composables/useAntigravityOAuth'
 import { useGrokOAuth } from '@/composables/useGrokOAuth'
@@ -4357,6 +4390,7 @@ const browserTimeZone = getBrowserTimeZone()
 
 const oauthStepTitle = computed(() => {
   if (isOpenAITwoFA.value) return t('openaiRelogin.twoFA.title')
+  if (isOpenAIBPSOAuth.value) return t('admin.accounts.oauth.openai.excelTitle')
   if (form.platform === 'openai') return t('admin.accounts.oauth.openai.title')
   if (form.platform === 'gemini') return t('admin.accounts.oauth.gemini.title')
   if (form.platform === 'antigravity') return t('admin.accounts.oauth.antigravity.title')
@@ -4503,8 +4537,12 @@ interface TempUnschedRuleForm {
 // State
 const step = ref(1)
 const openaiTwoFA = ref(false)
+const openaiBPSOAuth = ref(false)
+const bpsConfig = ref(newBPSAccountConfig())
+const autoBPS = useAccountAutoBPS()
 const openaiTwoFAEnableSIWC = ref(false)
 const twoFABusy = ref(false)
+const isOpenAIBPSOAuth = computed(() => form.platform === 'openai' && accountCategory.value === 'oauth-based' && openaiBPSOAuth.value)
 const isOpenAITwoFA = computed(() => form.platform === 'openai' && accountCategory.value === 'oauth-based' && openaiTwoFA.value)
 const submitting = ref(false)
 const accountCategory = ref<'oauth-based' | 'apikey' | 'bedrock' | 'service_account'>('oauth-based') // UI selection for account category
@@ -5883,6 +5921,9 @@ const resetForm = () => {
   geminiTierGcp.value = 'gcp_standard'
   geminiTierAIStudio.value = 'aistudio_free'
   openaiTwoFA.value = false
+  openaiBPSOAuth.value = false
+  bpsConfig.value = newBPSAccountConfig()
+  autoBPS.reset()
   openaiTwoFAEnableSIWC.value = false
   twoFABusy.value = false
   oauth.resetState()
@@ -5994,6 +6035,9 @@ const buildOpenAIExtra = (base?: Record<string, unknown>): Record<string, unknow
   }
   applyOpenAIImageSizeTiersToExtra(extra, openAIImageSizeTiers.value)
 
+  if (accountCategory.value === 'oauth-based') {
+    return applyBPSAccountExtra(extra, bpsConfig.value, !isOpenAIBPSOAuth.value)
+  }
   return Object.keys(extra).length > 0 ? extra : undefined
 }
 
@@ -6125,6 +6169,20 @@ const handleVertexServiceAccountDrop = async (event: DragEvent) => {
 }
 
 const handleSubmit = async () => {
+  if (form.platform === 'openai' && accountCategory.value === 'oauth-based') {
+    const bpsError = bpsAccountConfigError(bpsConfig.value)
+    if (bpsError || (isOpenAIBPSOAuth.value && !bpsConfig.value.enabled)) {
+      appStore.showError(t(bpsError || 'admin.accounts.oauth.openai.excelModelsRequired'))
+      return
+    }
+    if (!isOpenAIBPSOAuth.value) {
+      const autoBPSError = autoBPS.validate()
+      if (autoBPSError) {
+        appStore.showError(t(autoBPSError))
+        return
+      }
+    }
+  }
   const mapping = form.platform === 'antigravity'
     ? buildModelMappingObject('mapping', [], antigravityModelMappings.value)
     : buildModelMappingObject(modelRestrictionMode.value, allowedModels.value, modelMappings.value)
@@ -6446,7 +6504,15 @@ const goBackToBasicInfo = () => {
 
 const handleGenerateUrl = async () => {
   if (form.platform === 'openai') {
-    await openaiOAuth.generateAuthUrl(form.proxy_id)
+    const proxyRouting = bpsConfig.value.enabled && bpsConfig.value.proxy_mode === 'request'
+      ? { mode: 'request' as const, ids: [...bpsConfig.value.proxy_ids] }
+      : undefined
+    await openaiOAuth.generateAuthUrl(
+      proxyRouting ? null : form.proxy_id,
+      undefined,
+      isOpenAIBPSOAuth.value ? 'excel' : 'codex',
+      proxyRouting
+    )
   } else if (form.platform === 'gemini') {
     await geminiOAuth.generateAuthUrl(
       form.proxy_id,
@@ -6839,6 +6905,17 @@ const handleGrokAuthorizePassword = async (emailPasswordInput: string) => {
   }
 }
 
+const createAutoBPSRules = async (accountIds: number[], signal?: AbortSignal) => {
+  if (isOpenAIBPSOAuth.value || !autoBPS.draft.value.enabled || accountIds.length === 0) return
+  const result = await autoBPS.createFor(accountIds, signal)
+  if (result.failed.length > 0) {
+    appStore.showWarning(t('admin.accounts.openai.autoBPSCreateFailed', {
+      count: result.failed.length,
+      error: result.error
+    }), 8000)
+  }
+}
+
 // OpenAI OAuth 授权码兑换
 const handleOpenAIExchange = async (authCode: string) => {
   const oauthClient = openaiOAuth
@@ -6855,13 +6932,20 @@ const handleOpenAIExchange = async (authCode: string) => {
       return
     }
 
+    const proxyRouting = bpsConfig.value.enabled && bpsConfig.value.proxy_mode === 'request'
+      ? { mode: 'request' as const, ids: [...bpsConfig.value.proxy_ids] }
+      : undefined
     const tokenInfo = await oauthClient.exchangeAuthCode(
       authCode.trim(),
       oauthClient.sessionId.value,
       stateToUse,
-      form.proxy_id
+      proxyRouting ? null : form.proxy_id,
+      proxyRouting
     )
     if (!tokenInfo) return
+    if (isOpenAIBPSOAuth.value && tokenInfo.client_id !== OPENAI_EXCEL_OAUTH_CLIENT_ID) {
+      throw new Error(t('admin.accounts.oauth.openai.excelSessionMismatch'))
+    }
 
     const credentials = oauthClient.buildCredentials(tokenInfo)
     const oauthExtra = oauthClient.buildExtraInfo(tokenInfo) as Record<string, unknown> | undefined
@@ -6888,7 +6972,7 @@ const handleOpenAIExchange = async (authCode: string) => {
     }
 
     if (shouldCreateOpenAI) {
-      await adminAPI.accounts.create({
+      const account = await adminAPI.accounts.create({
         name: form.name,
         notes: form.notes,
         platform: 'openai',
@@ -6904,6 +6988,7 @@ const handleOpenAIExchange = async (authCode: string) => {
         expires_at: form.expires_at,
         auto_pause_on_expired: autoPauseOnExpired.value
       })
+      await createAutoBPSRules([account.id])
       appStore.showSuccess(t('admin.accounts.accountCreated'))
     }
 
@@ -7028,6 +7113,7 @@ const importTwoFACredential = async (credential: Record<string, unknown>, email:
     await saveTwoFACredentialConfig(accountId, login, { signal })
     if (openaiTwoFAEnableSIWC.value) await waitForImportedSIWC(accountId, signal)
   }
+  await createAutoBPSRules(accountIds, signal)
   signal?.throwIfAborted()
   if (result.created > 0) {
     emit('created')
@@ -7075,6 +7161,16 @@ const handleOpenAIImportCodexSession = async (content: string) => {
       extra: withUpstreamRequestIdHeader(extra),
       update_existing: true
     })
+
+    if (oauthFlowRef.value?.inputMethod === 'agent_identity') {
+      if (autoBPS.draft.value.enabled) appStore.showInfo(t('admin.accounts.openai.autoBPSUnsupportedSkipped'), 6000)
+    } else {
+      const createdIds = (result.items ?? [])
+        .filter(item => item.action === 'created')
+        .map(item => item.account_id)
+        .filter((id): id is number => typeof id === 'number' && id > 0)
+      await createAutoBPSRules(createdIds)
+    }
 
     const successCount = result.created + result.updated
     const params = {
@@ -7153,6 +7249,7 @@ const handleOpenAIImportCodexPAT = async (accessToken: string) => {
       extra: withUpstreamRequestIdHeader(extra)
     })
 
+    if (autoBPS.draft.value.enabled) appStore.showInfo(t('admin.accounts.openai.autoBPSUnsupportedSkipped'), 6000)
     appStore.showSuccess(t('admin.accounts.accountCreated'))
     emit('created')
     handleClose()
@@ -7205,6 +7302,9 @@ const handleOpenAIBatchRT = async (refreshTokenInput: string, clientId?: string)
           oauthClient.error.value = ''
           continue
         }
+        if (isOpenAIBPSOAuth.value && tokenInfo.client_id !== OPENAI_EXCEL_OAUTH_CLIENT_ID) {
+          throw new Error(t('admin.accounts.oauth.openai.excelSessionMismatch'))
+        }
 
         const credentials = oauthClient.buildCredentials(tokenInfo)
         if (clientId) {
@@ -7232,7 +7332,7 @@ const handleOpenAIBatchRT = async (refreshTokenInput: string, clientId?: string)
         const accountName = refreshTokens.length > 1 ? `${baseName} #${i + 1}` : baseName
 
         if (shouldCreateOpenAI) {
-          await adminAPI.accounts.create({
+          const account = await adminAPI.accounts.create({
             name: accountName,
             notes: form.notes,
             platform: 'openai',
@@ -7248,6 +7348,7 @@ const handleOpenAIBatchRT = async (refreshTokenInput: string, clientId?: string)
             expires_at: form.expires_at,
             auto_pause_on_expired: autoPauseOnExpired.value
           })
+          await createAutoBPSRules([account.id])
         }
 
         successCount++
@@ -7283,7 +7384,10 @@ const handleOpenAIBatchRT = async (refreshTokenInput: string, clientId?: string)
 }
 
 // 手动输入 RT（Codex CLI client_id，默认）
-const handleOpenAIValidateRT = (rt: string) => handleOpenAIBatchRT(rt)
+const handleOpenAIValidateRT = (rt: string) => handleOpenAIBatchRT(
+  rt,
+  isOpenAIBPSOAuth.value ? OPENAI_EXCEL_OAUTH_CLIENT_ID : undefined
+)
 
 // 手动输入 Mobile RT
 const handleOpenAIValidateMobileRT = (rt: string) => handleOpenAIBatchRT(rt, OPENAI_MOBILE_RT_CLIENT_ID)

@@ -446,7 +446,7 @@ Runner 生命周期由应用启动/停止管理：
 
 ```json
 {
-  "model": "sileader/qwen3guard:0.6b",
+  "model": "meta-llama/Llama-Guard-3-8B",
   "messages": [{"role": "user", "content": "<chunk>"}],
   "temperature": 0,
   "max_tokens": 64,

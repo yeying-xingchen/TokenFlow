@@ -42,10 +42,31 @@
 
       <SIWCAccountSettings
         v-if="account.platform === 'openai' && account.type === 'oauth' && !isSparkShadow"
-        v-model:enabled="siwcEnabled"
+        :protocol="openAIRequestProtocol"
+        :bps-available="supportsExcelBPSAccount"
+        @update:protocol="setOpenAIRequestProtocol"
+        v-model:proxy-id="siwcProxyId"
         :account-id="account.id"
+        :proxies="proxies"
         :active="show"
       />
+      <template v-if="supportsExcelBPSAccount">
+        <ExcelBPSAccountSettings
+          v-model="bpsConfig"
+          protocol-controlled
+          :proxies="props.proxies"
+          :groups="props.groups"
+          :account="account"
+        />
+        <AccountAutoBPSSection
+          v-model:draft="autoBPS.draft.value"
+          :groups="props.groups"
+          :loading="autoBPS.loading.value"
+          :load-error="autoBPS.loadError.value"
+          :has-rule="!!autoBPS.rule.value"
+          :conflicting-rule-id="autoBPS.conflictingRule.value?.id ?? null"
+        />
+      </template>
 
       <!-- API Key fields (only for apikey type) -->
       <div v-if="account.type === 'apikey'" class="space-y-4">
@@ -3589,6 +3610,10 @@ import {
   splitModelMappingObject,
   isValidWildcardPattern
 } from '@/composables/useModelWhitelist'
+import { useAccountAutoBPS } from '@/composables/useAccountAutoBPS'
+import ExcelBPSAccountSettings from '@/components/account/ExcelBPSAccountSettings.vue'
+import AccountAutoBPSSection from '@/components/account/AccountAutoBPSSection.vue'
+import { applyBPSAccountExtra, bpsAccountConfigError, bpsAccountConfigFromAccount } from '@/utils/accountExcelBPS'
 
 interface Props {
   show: boolean
@@ -3604,7 +3629,10 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
-const siwcEnabled = ref(false)
+type OpenAIRequestProtocol = 'codex' | 'siwc' | 'bps'
+const openAIRequestProtocol = ref<OpenAIRequestProtocol>('codex')
+// SIWC 授权专用代理：null 表示跟随账号代理。
+const siwcProxyId = ref<number | null>(null)
 const appStore = useAppStore()
 const browserTimeZone = getBrowserTimeZone()
 
@@ -3622,6 +3650,19 @@ const selectableGroups = computed(() => {
 // Spark 影子账号(parent_account_id 非空):代理恒继承母账号,不可独立编辑(外审 B/P1),
 // 故隐藏代理选择器。
 const isSparkShadow = computed(() => props.account?.parent_account_id != null)
+const bpsConfig = ref(bpsAccountConfigFromAccount(props.account))
+const autoBPS = useAccountAutoBPS()
+const supportsExcelBPSAccount = computed(() => {
+  const account = props.account
+  if (!account || account.platform !== 'openai' || account.type !== 'oauth' || account.parent_account_id != null) return false
+  const authMode = String(account.credentials?.auth_mode ?? '').toLowerCase()
+  return authMode !== 'personalaccesstoken' && authMode !== 'agentidentity'
+})
+const setOpenAIRequestProtocol = (protocol: 'codex' | 'siwc' | 'bps') => {
+  if (protocol === 'bps' && !supportsExcelBPSAccount.value) return
+  openAIRequestProtocol.value = protocol
+  bpsConfig.value.enabled = protocol === 'bps'
+}
 
 const hideAccountLongContextBilling = computed(() => {
   return allSelectedGroupsEnableLongContextPricing(form.group_ids, props.groups)
@@ -4719,6 +4760,12 @@ const syncFormFromAccount = (newAccount: Account | null) => {
     : 'active'
   form.group_ids = newAccount.group_ids || []
   form.expires_at = newAccount.expires_at ?? null
+  bpsConfig.value = bpsAccountConfigFromAccount(newAccount)
+  if (supportsExcelBPSAccount.value) {
+    void autoBPS.load(newAccount.id)
+  } else {
+    autoBPS.reset()
+  }
 
   // Load intercept warmup requests setting (applies to all account types)
   const credentials = newAccount.credentials as Record<string, unknown> | undefined
@@ -4762,7 +4809,11 @@ const syncFormFromAccount = (newAccount: Account | null) => {
     upstreamBillingAutoProbeEnabled.value && extra?.upstream_billing_rate_sync_enabled === true
 
   // Load OpenAI passthrough toggle (OpenAI OAuth/SetupToken/API Key)
-  siwcEnabled.value = newAccount.platform === 'openai' && newAccount.type === 'oauth' && extra?.openai_siwc === true
+  openAIRequestProtocol.value = newAccount.platform === 'openai' && newAccount.type === 'oauth'
+    ? extra?.openai_siwc === true ? 'siwc' : extra?.openai_excel_bps === true ? 'bps' : 'codex'
+    : 'codex'
+  bpsConfig.value.enabled = openAIRequestProtocol.value === 'bps'
+  siwcProxyId.value = typeof extra?.siwc_proxy_id === 'number' && extra.siwc_proxy_id > 0 ? extra.siwc_proxy_id : null
   openaiPassthroughEnabled.value = false
   openaiPassthroughModelFilterEnabled.value = false
   openaiFlattenNamespacesEnabled.value = false
@@ -5762,6 +5813,15 @@ const submitUpdateAccount = async (accountID: number, updatePayload: Record<stri
   try {
     let updatedAccount = await adminAPI.accounts.update(accountID, withAntigravityConfirmFlag(updatePayload))
     updatedAccount = await persistGrokMediaEligibility(accountID, updatedAccount)
+    if (supportsExcelBPSAccount.value) {
+      try {
+        await autoBPS.saveFor(accountID)
+      } catch (error) {
+        appStore.showWarning(t('admin.accounts.openai.autoBPSSaveFailed', {
+          error: extractApiErrorMessage(error, '')
+        }), 8000)
+      }
+    }
     appStore.showSuccess(t('admin.accounts.accountUpdated'))
     emit('updated', updatedAccount)
     handleClose()
@@ -5785,6 +5845,18 @@ const submitUpdateAccount = async (accountID: number, updatePayload: Record<stri
 const handleSubmit = async () => {
   if (!props.account) return
   const accountID = props.account.id
+  if (supportsExcelBPSAccount.value) {
+    const bpsError = bpsAccountConfigError(bpsConfig.value)
+    if (bpsError) {
+      appStore.showError(t(bpsError))
+      return
+    }
+    const autoBPSError = autoBPS.validate()
+    if (autoBPSError) {
+      appStore.showError(t(autoBPSError))
+      return
+    }
+  }
 
   if (form.status !== 'active' && form.status !== 'inactive' && form.status !== 'error') {
     appStore.showError(t('admin.accounts.pleaseSelectStatus'))
@@ -6369,7 +6441,12 @@ const handleSubmit = async () => {
       const currentExtra = (props.account.extra as Record<string, unknown>) || {}
       const newExtra: Record<string, unknown> = { ...currentExtra }
       if (props.account.type === 'oauth' && !isSparkShadow.value) {
-        newExtra.openai_siwc = siwcEnabled.value
+        newExtra.openai_siwc = openAIRequestProtocol.value === 'siwc'
+        if (siwcProxyId.value != null) {
+          newExtra.siwc_proxy_id = siwcProxyId.value
+        } else {
+          delete newExtra.siwc_proxy_id
+        }
       }
       const hadCodexCLIOnlyEnabled = currentExtra.codex_cli_only === true
       const hadCodexRequestCompression = currentExtra.codex_request_compression === true
@@ -6527,7 +6604,18 @@ const handleSubmit = async () => {
         }
       }
 
-      updatePayload.extra = newExtra
+      if (props.account.type === 'oauth' && !isSparkShadow.value) {
+        if (openAIRequestProtocol.value === 'bps') {
+          const authorizationPending = currentExtra.openai_excel_bps !== true || currentExtra.openai_excel_bps_authorization_pending === true
+          updatePayload.extra = applyBPSAccountExtra(newExtra, { ...bpsConfig.value, enabled: true }, authorizationPending)
+        } else {
+          // 切换到 Codex/SIWC 时只停用 BPS 路由，保留 BPS 专属参数以便之后切回。
+          newExtra.openai_excel_bps = false
+          updatePayload.extra = newExtra
+        }
+      } else {
+        updatePayload.extra = newExtra
+      }
     }
 
     // For apikey/bedrock/service_account accounts, handle quota_limit in extra

@@ -341,7 +341,7 @@ Endpoint storage 字段：
 
 ```text
 id, name, protocol=openai_compatible, base_url,
-model=sileader/qwen3guard:0.6b,
+model=meta-llama/Llama-Guard-3-8B,
 token_ciphertext, timeout_ms, input_limit, enabled
 ```
 
@@ -480,7 +480,7 @@ input_limit, enabled, has_token, token_status
 
 ## 15. Guard Client 和出站安全
 
-请求固定发送到规范化 `{base_url}/v1/chat/completions`，默认模型 `sileader/qwen3guard:0.6b`，role=user、temperature=0、max_tokens=64、seed=42。
+请求固定发送到规范化 `{base_url}/v1/chat/completions`，默认模型 `meta-llama/Llama-Guard-3-8B`，role=user、temperature=0、max_tokens=64、seed=42。
 
 保存、probe 和实际扫描必须走同一校验/Transport：
 

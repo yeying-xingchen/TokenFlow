@@ -20,20 +20,22 @@ func NewScheduledTestHandler(scheduledTestSvc *service.ScheduledTestService) *Sc
 }
 
 type createScheduledTestPlanRequest struct {
-	AccountID      int64  `json:"account_id" binding:"required"`
-	ModelID        string `json:"model_id"`
-	CronExpression string `json:"cron_expression" binding:"required"`
-	Enabled        *bool  `json:"enabled"`
-	MaxResults     int    `json:"max_results"`
-	AutoRecover    *bool  `json:"auto_recover"`
+	PelicanConfig  *service.PelicanTestConfig `json:"pelican_config"`
+	AccountID      int64                      `json:"account_id" binding:"required"`
+	ModelID        string                     `json:"model_id"`
+	CronExpression string                     `json:"cron_expression" binding:"required"`
+	Enabled        *bool                      `json:"enabled"`
+	MaxResults     int                        `json:"max_results"`
+	AutoRecover    *bool                      `json:"auto_recover"`
 }
 
 type updateScheduledTestPlanRequest struct {
-	ModelID        string `json:"model_id"`
-	CronExpression string `json:"cron_expression"`
-	Enabled        *bool  `json:"enabled"`
-	MaxResults     int    `json:"max_results"`
-	AutoRecover    *bool  `json:"auto_recover"`
+	PelicanConfig  *service.PelicanTestConfig `json:"pelican_config"`
+	ModelID        string                     `json:"model_id"`
+	CronExpression string                     `json:"cron_expression"`
+	Enabled        *bool                      `json:"enabled"`
+	MaxResults     int                        `json:"max_results"`
+	AutoRecover    *bool                      `json:"auto_recover"`
 }
 
 // ListByAccount GET /admin/accounts/:id/scheduled-test-plans
@@ -62,6 +64,7 @@ func (h *ScheduledTestHandler) Create(c *gin.Context) {
 
 	plan := &service.ScheduledTestPlan{
 		AccountID:      req.AccountID,
+		PelicanConfig:  req.PelicanConfig,
 		ModelID:        req.ModelID,
 		CronExpression: req.CronExpression,
 		Enabled:        true,
@@ -102,7 +105,21 @@ func (h *ScheduledTestHandler) Update(c *gin.Context) {
 		return
 	}
 
+	if req.PelicanConfig != nil {
+		if existing.PelicanConfig == nil || (existing.PelicanConfig.Quality == nil) != (req.PelicanConfig.Quality == nil) {
+			response.BadRequest(c, "cannot change test type")
+			return
+		}
+		existing.PelicanConfig = req.PelicanConfig
+	}
 	if req.ModelID != "" {
+		if req.PelicanConfig == nil && existing.PelicanConfig != nil {
+			for i, model := range existing.PelicanConfig.ModelIDs {
+				if model == existing.ModelID {
+					existing.PelicanConfig.ModelIDs[i] = req.ModelID
+				}
+			}
+		}
 		existing.ModelID = req.ModelID
 	}
 	if req.CronExpression != "" {

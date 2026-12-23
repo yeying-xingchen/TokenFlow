@@ -14,11 +14,12 @@ const scheduledTestDefaultMaxWorkers = 10
 
 // ScheduledTestRunnerService periodically scans due test plans and executes them.
 type ScheduledTestRunnerService struct {
-	planRepo       ScheduledTestPlanRepository
-	scheduledSvc   *ScheduledTestService
-	accountTestSvc *AccountTestService
-	rateLimitSvc   *RateLimitService
-	cfg            *config.Config
+	planRepo          ScheduledTestPlanRepository
+	scheduledSvc      *ScheduledTestService
+	accountTestSvc    *AccountTestService
+	rateLimitSvc      *RateLimitService
+	pelicanGroupTests *PelicanGroupTestService
+	cfg               *config.Config
 
 	cron      *cron.Cron
 	startOnce sync.Once
@@ -39,6 +40,13 @@ func NewScheduledTestRunnerService(
 		accountTestSvc: accountTestSvc,
 		rateLimitSvc:   rateLimitSvc,
 		cfg:            cfg,
+	}
+}
+
+// SetPelicanGroupTestService attaches group intelligence tests to the same scheduler tick.
+func (s *ScheduledTestRunnerService) SetPelicanGroupTestService(svc *PelicanGroupTestService) {
+	if s != nil {
+		s.pelicanGroupTests = svc
 	}
 }
 
@@ -92,6 +100,10 @@ func (s *ScheduledTestRunnerService) runScheduled() {
 	defer cancel()
 
 	now := time.Now()
+	if s.pelicanGroupTests != nil {
+		s.pelicanGroupTests.RunDue(ctx, now)
+		s.pelicanGroupTests.Cleanup(ctx, time.Now())
+	}
 	plans, err := s.planRepo.ListDue(ctx, now)
 	if err != nil {
 		logger.LegacyPrintf("service.scheduled_test_runner", "[ScheduledTestRunner] ListDue error: %v", err)
@@ -120,14 +132,23 @@ func (s *ScheduledTestRunnerService) runScheduled() {
 }
 
 func (s *ScheduledTestRunnerService) runOnePlan(ctx context.Context, plan *ScheduledTestPlan) {
-	result, err := s.accountTestSvc.RunTestBackground(ctx, plan.AccountID, plan.ModelID)
+	var result *ScheduledTestResult
+	var err error
+	if plan.PelicanConfig != nil {
+		result, err = s.accountTestSvc.RunPelicanBackground(ctx, plan.AccountID, plan.ModelID, plan.PelicanConfig)
+	} else {
+		result, err = s.accountTestSvc.RunTestBackground(ctx, plan.AccountID, plan.ModelID)
+	}
 	if err != nil {
-		logger.LegacyPrintf("service.scheduled_test_runner", "[ScheduledTestRunner] plan=%d RunTestBackground error: %v", plan.ID, err)
+		logger.LegacyPrintf("service.scheduled_test_runner", "[ScheduledTestRunner] plan=%d background test error: %v", plan.ID, err)
 		return
 	}
 
 	if err := s.scheduledSvc.SaveResult(ctx, plan.ID, plan.MaxResults, result); err != nil {
 		logger.LegacyPrintf("service.scheduled_test_runner", "[ScheduledTestRunner] plan=%d SaveResult error: %v", plan.ID, err)
+	}
+	if err := s.applyExcelBPSQualityRule(ctx, plan); err != nil {
+		logger.LegacyPrintf("service.scheduled_test_runner", "[ScheduledTestRunner] plan=%d BPS quality action error: %v", plan.ID, err)
 	}
 
 	// Auto-recover account if test succeeded and auto_recover is enabled.

@@ -1768,6 +1768,11 @@ func filterSchedulerExtra(extra map[string]any) map[string]any {
 			filtered[key] = value
 		}
 	}
+	for key, value := range extra {
+		if strings.HasPrefix(key, "openai_excel_bps") && value != nil {
+			filtered[key] = value
+		}
+	}
 	if len(filtered) == 0 {
 		return nil
 	}

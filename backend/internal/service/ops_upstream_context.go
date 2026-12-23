@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/ctxkey"
+	"github.com/Wei-Shaw/sub2api/internal/service/basispoints"
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
@@ -267,7 +268,8 @@ type OpsStreamError struct {
 	// skip_monitoring，按业务限制计，落库状态取 IntendedStatus 以便进入错误列表。
 	RequestScoped bool
 	// NonStream 表示带内信号来自非流式 2xx 响应体，落库 stream=false。
-	NonStream bool
+	NonStream     bool
+	BridgeFailure *basispoints.BridgeFailure
 }
 
 const maxOpsStreamErrorsPerRequest = 64

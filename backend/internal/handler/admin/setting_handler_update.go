@@ -342,6 +342,23 @@ type UpdateSettingsRequest struct {
 	ChannelMonitorShowQuota              *bool   `json:"channel_monitor_show_quota"`
 	ChannelMonitorHideUserRanking        *bool   `json:"channel_monitor_hide_user_ranking"`
 
+	ExcelBPSEnabled               *bool   `json:"excel_bps_enabled"`
+	ExcelBPSImageMode             *string `json:"excel_bps_image_mode"`
+	ExcelBPSImageRelayEnabled     *bool   `json:"excel_bps_image_relay_enabled"`
+	ExcelBPSImageBaseURL          *string `json:"excel_bps_image_base_url"`
+	ExcelBPSImageBodyLimitMiB     *int    `json:"excel_bps_image_body_limit_mib"`
+	ExcelBPSImageBudgetMiB        *int    `json:"excel_bps_image_budget_mib"`
+	ExcelBPSImageMaxRequests      *int    `json:"excel_bps_image_max_requests"`
+	ExcelBPSImageMaxImageMiB      *int    `json:"excel_bps_image_max_image_mib"`
+	ExcelBPSImageMaxImages        *int    `json:"excel_bps_image_max_images"`
+	ExcelBPSImageLimitPolicy      *string `json:"excel_bps_image_limit_policy"`
+	ExcelBPSImageWarningRemaining *int    `json:"excel_bps_image_warning_remaining"`
+	ExcelBPSImageCompactReserve   *int    `json:"excel_bps_image_compact_reserve"`
+	ExcelBPSImageMaxTotalMiB      *int    `json:"excel_bps_image_max_total_mib"`
+	ExcelBPSImageStorageMiB       *int    `json:"excel_bps_image_storage_mib"`
+	ExcelBPSImageStorageEntries   *int    `json:"excel_bps_image_storage_entries"`
+	ExcelBPSImageTTLMinutes       *int    `json:"excel_bps_image_ttl_minutes"`
+
 	// Grok model mapping policy
 	GrokDefaultTextModel           *string `json:"grok_default_text_model"`
 	GrokCrossClientModelMapEnabled *bool   `json:"grok_cross_client_model_map_enabled"`
@@ -1521,6 +1538,25 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		return
 	}
 
+	for _, value := range []*int{
+		req.ExcelBPSImageBodyLimitMiB,
+		req.ExcelBPSImageBudgetMiB,
+		req.ExcelBPSImageMaxRequests,
+		req.ExcelBPSImageMaxImageMiB,
+		req.ExcelBPSImageMaxImages,
+		req.ExcelBPSImageWarningRemaining,
+		req.ExcelBPSImageCompactReserve,
+		req.ExcelBPSImageMaxTotalMiB,
+		req.ExcelBPSImageStorageMiB,
+		req.ExcelBPSImageStorageEntries,
+		req.ExcelBPSImageTTLMinutes,
+	} {
+		if value != nil && *value <= 0 {
+			response.BadRequest(c, "Excel BPS image limits must be positive integers")
+			return
+		}
+	}
+
 	settings := &service.SystemSettings{
 		// 系统全局 platform quota 默认值（整体替换语义）
 		DefaultPlatformQuotas:       req.DefaultPlatformQuotas,
@@ -1924,6 +1960,22 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 			}
 			return previousSettings.ChannelMonitorEnabled
 		}(),
+		ExcelBPSEnabled:               boolValueOrDefault(req.ExcelBPSEnabled, previousSettings.ExcelBPSEnabled),
+		ExcelBPSImageMode:             stringValueOrDefault(req.ExcelBPSImageMode, previousSettings.ExcelBPSImageMode),
+		ExcelBPSImageRelayEnabled:     boolValueOrDefault(req.ExcelBPSImageRelayEnabled, previousSettings.ExcelBPSImageRelayEnabled),
+		ExcelBPSImageBaseURL:          stringValueOrDefault(req.ExcelBPSImageBaseURL, previousSettings.ExcelBPSImageBaseURL),
+		ExcelBPSImageBodyLimitMiB:     intValueOrDefault(req.ExcelBPSImageBodyLimitMiB, previousSettings.ExcelBPSImageBodyLimitMiB),
+		ExcelBPSImageBudgetMiB:        intValueOrDefault(req.ExcelBPSImageBudgetMiB, previousSettings.ExcelBPSImageBudgetMiB),
+		ExcelBPSImageMaxRequests:      intValueOrDefault(req.ExcelBPSImageMaxRequests, previousSettings.ExcelBPSImageMaxRequests),
+		ExcelBPSImageMaxImageMiB:      intValueOrDefault(req.ExcelBPSImageMaxImageMiB, previousSettings.ExcelBPSImageMaxImageMiB),
+		ExcelBPSImageMaxImages:        intValueOrDefault(req.ExcelBPSImageMaxImages, previousSettings.ExcelBPSImageMaxImages),
+		ExcelBPSImageLimitPolicy:      stringValueOrDefault(req.ExcelBPSImageLimitPolicy, previousSettings.ExcelBPSImageLimitPolicy),
+		ExcelBPSImageWarningRemaining: intValueOrDefault(req.ExcelBPSImageWarningRemaining, previousSettings.ExcelBPSImageWarningRemaining),
+		ExcelBPSImageCompactReserve:   intValueOrDefault(req.ExcelBPSImageCompactReserve, previousSettings.ExcelBPSImageCompactReserve),
+		ExcelBPSImageMaxTotalMiB:      intValueOrDefault(req.ExcelBPSImageMaxTotalMiB, previousSettings.ExcelBPSImageMaxTotalMiB),
+		ExcelBPSImageStorageMiB:       intValueOrDefault(req.ExcelBPSImageStorageMiB, previousSettings.ExcelBPSImageStorageMiB),
+		ExcelBPSImageStorageEntries:   intValueOrDefault(req.ExcelBPSImageStorageEntries, previousSettings.ExcelBPSImageStorageEntries),
+		ExcelBPSImageTTLMinutes:       intValueOrDefault(req.ExcelBPSImageTTLMinutes, previousSettings.ExcelBPSImageTTLMinutes),
 		ChannelMonitorMode: func() string {
 			if req.ChannelMonitorMode != nil {
 				return *req.ChannelMonitorMode
@@ -2431,6 +2483,22 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		PaymentAlipayMobilePrecreateDeepLink:                   updatedPaymentCfg.AlipayMobilePrecreateDeepLink,
 
 		ChannelMonitorEnabled:                updatedSettings.ChannelMonitorEnabled,
+		ExcelBPSEnabled:                      updatedSettings.ExcelBPSEnabled,
+		ExcelBPSImageMode:                    updatedSettings.ExcelBPSImageMode,
+		ExcelBPSImageRelayEnabled:            updatedSettings.ExcelBPSImageRelayEnabled,
+		ExcelBPSImageBaseURL:                 updatedSettings.ExcelBPSImageBaseURL,
+		ExcelBPSImageBodyLimitMiB:            updatedSettings.ExcelBPSImageBodyLimitMiB,
+		ExcelBPSImageBudgetMiB:               updatedSettings.ExcelBPSImageBudgetMiB,
+		ExcelBPSImageMaxRequests:             updatedSettings.ExcelBPSImageMaxRequests,
+		ExcelBPSImageMaxImageMiB:             updatedSettings.ExcelBPSImageMaxImageMiB,
+		ExcelBPSImageMaxImages:               updatedSettings.ExcelBPSImageMaxImages,
+		ExcelBPSImageLimitPolicy:             updatedSettings.ExcelBPSImageLimitPolicy,
+		ExcelBPSImageWarningRemaining:        updatedSettings.ExcelBPSImageWarningRemaining,
+		ExcelBPSImageCompactReserve:          updatedSettings.ExcelBPSImageCompactReserve,
+		ExcelBPSImageMaxTotalMiB:             updatedSettings.ExcelBPSImageMaxTotalMiB,
+		ExcelBPSImageStorageMiB:              updatedSettings.ExcelBPSImageStorageMiB,
+		ExcelBPSImageStorageEntries:          updatedSettings.ExcelBPSImageStorageEntries,
+		ExcelBPSImageTTLMinutes:              updatedSettings.ExcelBPSImageTTLMinutes,
 		ChannelMonitorMode:                   updatedSettings.ChannelMonitorMode,
 		ChannelMonitorDefaultIntervalSeconds: updatedSettings.ChannelMonitorDefaultIntervalSeconds,
 		ChannelMonitorHideThroughput:         updatedSettings.ChannelMonitorHideThroughput,

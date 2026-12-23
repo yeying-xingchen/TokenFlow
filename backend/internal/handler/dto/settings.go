@@ -310,6 +310,7 @@ type SystemSettings struct {
 	AccountQuotaNotifyEmails        []NotifyEmailEntry `json:"account_quota_notify_emails"`
 
 	// Channel Monitor feature switch
+	ExcelBPSEnabled                      bool   `json:"excel_bps_enabled"`
 	ChannelMonitorEnabled                bool   `json:"channel_monitor_enabled"`
 	ChannelMonitorMode                   string `json:"channel_monitor_mode"`
 	ChannelMonitorDefaultIntervalSeconds int    `json:"channel_monitor_default_interval_seconds"`
@@ -324,6 +325,7 @@ type SystemSettings struct {
 
 	// Available Channels feature switch (user-facing aggregate view)
 	AvailableChannelsEnabled bool `json:"available_channels_enabled"`
+	PelicanShowcaseEnabled   bool `json:"pelican_showcase_enabled"`
 
 	// Subscription feature switch: gates the whole user-facing subscription surface
 	// (sidebar entries, purchase-page subscription tab, header badge, /subscriptions route).
@@ -357,6 +359,22 @@ type SystemSettings struct {
 
 	// 允许终端用户在用量页查看自己的失败请求
 	AllowUserViewErrorRequests bool `json:"allow_user_view_error_requests"`
+
+	ExcelBPSImageMode             string `json:"excel_bps_image_mode"`
+	ExcelBPSImageRelayEnabled     bool   `json:"excel_bps_image_relay_enabled"`
+	ExcelBPSImageBaseURL          string `json:"excel_bps_image_base_url"`
+	ExcelBPSImageBodyLimitMiB     int    `json:"excel_bps_image_body_limit_mib"`
+	ExcelBPSImageBudgetMiB        int    `json:"excel_bps_image_budget_mib"`
+	ExcelBPSImageMaxRequests      int    `json:"excel_bps_image_max_requests"`
+	ExcelBPSImageMaxImageMiB      int    `json:"excel_bps_image_max_image_mib"`
+	ExcelBPSImageMaxImages        int    `json:"excel_bps_image_max_images"`
+	ExcelBPSImageLimitPolicy      string `json:"excel_bps_image_limit_policy"`
+	ExcelBPSImageWarningRemaining int    `json:"excel_bps_image_warning_remaining"`
+	ExcelBPSImageCompactReserve   int    `json:"excel_bps_image_compact_reserve"`
+	ExcelBPSImageMaxTotalMiB      int    `json:"excel_bps_image_max_total_mib"`
+	ExcelBPSImageStorageMiB       int    `json:"excel_bps_image_storage_mib"`
+	ExcelBPSImageStorageEntries   int    `json:"excel_bps_image_storage_entries"`
+	ExcelBPSImageTTLMinutes       int    `json:"excel_bps_image_ttl_minutes"`
 }
 
 type DefaultSubscriptionSetting struct {
@@ -431,6 +449,8 @@ type PublicSettings struct {
 	BalanceLowNotifyThreshold   float64 `json:"balance_low_notify_threshold"`
 	BalanceLowNotifyRechargeURL string  `json:"balance_low_notify_recharge_url"`
 
+	ExcelBPSEnabled bool `json:"excel_bps_enabled"`
+
 	ChannelMonitorEnabled                bool   `json:"channel_monitor_enabled"`
 	ChannelMonitorMode                   string `json:"channel_monitor_mode"`
 	ChannelMonitorDefaultIntervalSeconds int    `json:"channel_monitor_default_interval_seconds"`
@@ -439,6 +459,7 @@ type PublicSettings struct {
 	ChannelMonitorHideUserRanking        bool   `json:"channel_monitor_hide_user_ranking"`
 
 	AvailableChannelsEnabled bool `json:"available_channels_enabled"`
+	PelicanShowcaseEnabled   bool `json:"pelican_showcase_enabled"`
 
 	SubscriptionEnabled bool `json:"subscription_enabled"`
 

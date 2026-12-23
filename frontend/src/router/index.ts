@@ -242,6 +242,18 @@ const routes: RouteRecordRaw[] = [
     }
   },
   {
+    path: '/pelican-showcase',
+    name: 'PelicanShowcase',
+    component: () => import('@/views/user/PelicanShowcaseView.vue'),
+    meta: {
+      requiresAuth: true,
+      requiresAdmin: false,
+      title: 'Pelican Showcase',
+      titleKey: 'pelicanShowcase.title',
+      descriptionKey: 'pelicanShowcase.description'
+    }
+  },
+  {
     path: '/redeem',
     name: 'Redeem',
     component: () => import('@/views/user/RedeemView.vue'),
@@ -463,6 +475,18 @@ const routes: RouteRecordRaw[] = [
     }
   },
   {
+    path: '/admin/tasks',
+    name: 'AdminTasks',
+    component: () => import('@/views/admin/TasksView.vue'),
+    meta: {
+      requiresAuth: true,
+      requiresAdmin: true,
+      title: 'Task Center',
+      titleKey: 'tasks.title',
+      descriptionKey: 'tasks.description'
+    }
+  },
+  {
     path: '/admin/users',
     name: 'AdminUsers',
     component: () => import('@/views/admin/UsersView.vue'),
@@ -559,6 +583,41 @@ const routes: RouteRecordRaw[] = [
       title: 'Account Management',
       titleKey: 'admin.accounts.title',
       descriptionKey: 'admin.accounts.description'
+    }
+  },
+  {
+    path: '/admin/pelican-tests',
+    name: 'AdminPelicanTests',
+    component: () => import('@/views/admin/PelicanTestsView.vue'),
+    meta: {
+      requiresAuth: true,
+      requiresAdmin: true,
+      title: 'Pelican Showcase',
+      titleKey: 'pelicanTests.title',
+      descriptionKey: 'pelicanTests.description'
+    }
+  },
+  {
+    path: '/admin/auto-config',
+    name: 'AdminAutoConfig',
+    component: () => import('@/views/admin/AutoConfigView.vue'),
+    meta: {
+      requiresAuth: true,
+      requiresAdmin: true,
+      title: 'BPS Defaults',
+      titleKey: 'autoConfig.bps.title',
+      descriptionKey: 'autoConfig.bps.subtitle'
+    }
+  },
+  {
+    path: '/admin/account-quality',
+    name: 'AdminAccountQuality',
+    component: () => import('@/views/admin/AccountQualityView.vue'),
+    meta: {
+      requiresAuth: true,
+      requiresAdmin: true,
+      title: 'BPS Quality Rules',
+      titleKey: 'qualityOps.title'
     }
   },
   {

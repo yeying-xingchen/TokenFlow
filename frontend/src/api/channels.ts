@@ -3,7 +3,7 @@
  * 用户侧「可用渠道」聚合查询：渠道 + 用户可访问的分组 + 支持模型（含定价）。
  */
 
-import { isAvailableModel, isRetiredPlatform } from '@/constants/retiredModels'
+import { isRetiredModelForPlatform, isRetiredPlatform } from '@/constants/retiredModels'
 import { apiClient } from './client'
 import type { BillingMode } from '@/constants/channel'
 
@@ -88,7 +88,7 @@ export async function getAvailable(options?: { signal?: AbortSignal }): Promise<
     platforms: (channel.platforms ?? []).filter(section => !isRetiredPlatform(section.platform)).map(section => ({
       ...section,
       groups: (section.groups ?? []).filter(group => !isRetiredPlatform(group.platform)),
-      supported_models: (section.supported_models ?? []).filter(model => !isRetiredPlatform(model.platform) && isAvailableModel(model.name))
+      supported_models: (section.supported_models ?? []).filter(model => !isRetiredPlatform(model.platform) && !isRetiredModelForPlatform(model.platform, model.name))
     }))
   })).filter(channel => channel.platforms.length > 0)
 }

@@ -16,6 +16,8 @@ type AdminHandlers struct {
 	Backup                 *admin.BackupHandler
 	OAuth                  *admin.OAuthHandler
 	OpenAIOAuth            *admin.OpenAIOAuthHandler
+	OpenAIOAuthReauth      *admin.OpenAIOAuthReauthHandler
+	AccountOps             *admin.BPSConfigHandler
 	OpenAIRelogin          *admin.OpenAIReloginHandler
 	OpenAISIWC             *admin.OpenAISIWCHandler
 	OpenAISIWCReauth       *admin.OpenAISIWCReauthHandler
@@ -37,6 +39,9 @@ type AdminHandlers struct {
 	Plugin                 *admin.PluginHandler
 	APIKey                 *admin.AdminAPIKeyHandler
 	ScheduledTest          *admin.ScheduledTestHandler
+	PelicanGroupTest       *admin.PelicanGroupTestHandler
+	PelicanQuestionBank    *admin.PelicanQuestionBankHandler
+	TaskCenter             *admin.TaskCenterHandler
 	Channel                *admin.ChannelHandler
 	ChannelMonitor         *admin.ChannelMonitorHandler
 	ChannelMonitorTemplate *admin.ChannelMonitorRequestTemplateHandler
@@ -72,6 +77,7 @@ type Handlers struct {
 	ModelPlaza       *ModelPlazaHandler
 	AsyncImage       *AsyncImageHandler
 	BatchImage       *BatchImageHandler
+	PelicanShowcase  *PelicanShowcaseHandler
 }
 
 // BuildInfo contains build-time information

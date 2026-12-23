@@ -2,7 +2,10 @@ package securityaudit
 
 import (
 	"context"
+	"strings"
 	"time"
+
+	"github.com/Wei-Shaw/sub2api/internal/domain"
 )
 
 const (
@@ -20,8 +23,18 @@ const (
 	ErrorCodeEncryptionKeyRequired = "prompt_audit_encryption_key_required"
 	ErrorCodeRequiresEnabled       = "prompt_guard_requires_audit_enabled"
 
-	DefaultGuardModel = "sileader/qwen3guard:0.6b"
+	// Use a non-domestic safety model by default. Administrators can still
+	// override this with any non-retired model exposed by their guard.
+	DefaultGuardModel = "meta-llama/Llama-Guard-3-8B"
 )
+
+func normalizeGuardModel(model string) string {
+	model = strings.TrimSpace(model)
+	if model == "" || domain.IsRetiredModel(model) {
+		return DefaultGuardModel
+	}
+	return model
+}
 
 type Mode string
 

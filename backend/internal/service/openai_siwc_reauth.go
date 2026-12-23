@@ -181,7 +181,7 @@ func (s *OpenAISIWCReauthService) ClaimTask(ctx context.Context, workerID string
 		_ = s.tasks.MarkSIWCFailed(ctx, record.ID, workerID, "TOTP decryption failed")
 		return nil, nil
 	}
-	proxy, err := s.siwc.reauthProxyURL(ctx, account.ProxyID)
+	proxy, err := s.siwc.authorizationProxyURL(ctx, account)
 	if err != nil {
 		return nil, err
 	}

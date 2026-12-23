@@ -1491,6 +1491,14 @@ func (s *defaultOpenAIAccountScheduler) selectByLoadBalance(
 			filterStats.exclude("platform_mismatch")
 			continue
 		}
+		if s.service.isExcelBPSModelCoolingDown(account, req.RequestedModel) {
+			filterStats.exclude("excel_bps_model_not_allowed")
+			continue
+		}
+		if s.service.isExcelBPSCoolingDown(account, req.RequestedModel) {
+			filterStats.exclude("excel_bps_rate_limited")
+			continue
+		}
 		if s.service.isOpenAIAccountRequestRuntimeBlocked(account, req.RequestedModel) {
 			filterStats.exclude("runtime_blocked")
 			continue
@@ -1525,6 +1533,35 @@ func (s *defaultOpenAIAccountScheduler) selectByLoadBalance(
 	if s.service.concurrencyService != nil {
 		if batchLoad, loadErr := s.service.concurrencyService.GetAccountsLoadBatch(ctx, loadReq); loadErr == nil {
 			loadMap = batchLoad
+		}
+	}
+
+	if strings.TrimSpace(req.RequestedModel) != "" {
+		bpsAccounts := make([]*Account, 0, len(filtered))
+		nativeAccounts := make([]*Account, 0, len(filtered))
+		for _, account := range filtered {
+			if account.IsExcelBPSEnabledForModel(req.RequestedModel) {
+				bpsAccounts = append(bpsAccounts, account)
+			} else {
+				nativeAccounts = append(nativeAccounts, account)
+			}
+		}
+		if len(bpsAccounts) > 0 && len(nativeAccounts) > 0 {
+			primary := s.trySelectByLoadBalancePool(ctx, req, bpsAccounts, loadMap, budget)
+			if primary.err != nil {
+				return nil, primary.candidateCount, primary.topK, primary.loadSkew, primary.err
+			}
+			if primary.result != nil {
+				return primary.result, primary.candidateCount, primary.topK, primary.loadSkew, nil
+			}
+			secondary := s.trySelectByLoadBalancePool(ctx, req, nativeAccounts, loadMap, budget)
+			if secondary.err != nil {
+				return nil, secondary.candidateCount, secondary.topK, secondary.loadSkew, secondary.err
+			}
+			if secondary.result != nil {
+				return secondary.result, secondary.candidateCount, secondary.topK, secondary.loadSkew, nil
+			}
+			return s.finishLoadBalanceSelectionFallback(ctx, req, primary, budget, filterStats)
 		}
 	}
 
@@ -1823,6 +1860,20 @@ func (s *defaultOpenAIAccountScheduler) isAccountRequestCompatibleReason(ctx con
 	// 复检都必须重新校验池成员资格，防止池外账号经复检路径混入（池塌缩）。
 	if openAICompositePoolActive(ctx) && !openAICompositePoolAllowsAccount(ctx, account) {
 		return false, "platform_mismatch"
+	}
+	if account != nil && account.IsExcelOAuth() && s != nil && s.service != nil {
+		if !account.IsExcelBPSEnabledForModel(req.RequestedModel) {
+			return false, "excel_bps_route_unavailable"
+		}
+		if !s.service.excelBPSGloballyEnabled(ctx) {
+			return false, "excel_bps_disabled"
+		}
+	}
+	if s != nil && s.service != nil && s.service.isExcelBPSModelCoolingDown(account, req.RequestedModel) {
+		return false, "excel_bps_model_not_allowed"
+	}
+	if s != nil && s.service != nil && s.service.isExcelBPSCoolingDown(account, req.RequestedModel) {
+		return false, "excel_bps_rate_limited"
 	}
 	if s != nil && s.service != nil && s.service.isOpenAIAccountRequestRuntimeBlocked(account, req.RequestedModel) {
 		return false, "runtime_blocked"
@@ -2602,7 +2653,10 @@ func cloneExcludedAccountIDs(excludedIDs map[int64]struct{}) map[int64]struct{} 
 	return cloned
 }
 
-func (s *OpenAIGatewayService) isOpenAIAccountTransportCompatible(account *Account, requiredTransport OpenAIUpstreamTransport) bool {
+func (s *OpenAIGatewayService) isOpenAIAccountTransportCompatible(account *Account, requiredTransport OpenAIUpstreamTransport, upstreamModel ...string) bool {
+	if len(upstreamModel) > 0 && account != nil && account.IsExcelBPSEnabledForModel(upstreamModel[0]) {
+		return requiredTransport == OpenAIUpstreamTransportAny || requiredTransport == OpenAIUpstreamTransportHTTPSSE
+	}
 	if requiredTransport == OpenAIUpstreamTransportAny || requiredTransport == OpenAIUpstreamTransportHTTPSSE {
 		return true
 	}

@@ -41,6 +41,10 @@ func (Proxy) Fields() []ent.Field {
 			MaxLen(255).
 			NotEmpty(),
 		field.Int("port"),
+		field.String("mihomo_node_id").
+			MaxLen(255).
+			Optional().
+			Nillable(),
 		field.String("username").
 			MaxLen(100).
 			Optional().

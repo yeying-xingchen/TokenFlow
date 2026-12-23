@@ -14,7 +14,7 @@
 - **THEN** 提示词审计命中 MUST NOT 自动触发现有内容审核的邮件、封号或 Hash 黑名单副作用
 
 ### Requirement: 提示词审计节点必须使用 OpenAI 兼容协议
-系统 SHALL 仅支持通过 OpenAI 兼容 Chat Completions 接口调用提示词审计节点。节点配置 MUST 支持名称、Base URL、API Key、Model、超时、单片输入上限、启用状态和有序优先级；默认模型 MUST 为 `sileader/qwen3guard:0.6b`。
+系统 SHALL 仅支持通过 OpenAI 兼容 Chat Completions 接口调用提示词审计节点。节点配置 MUST 支持名称、Base URL、API Key、Model、超时、单片输入上限、启用状态和有序优先级；默认模型 MUST 为 `meta-llama/Llama-Guard-3-8B`。
 
 #### Scenario: Worker 调用已配置节点
 - **WHEN** Worker 领取到可处理任务并选择一个启用节点
@@ -24,7 +24,7 @@
 
 #### Scenario: 管理员保存未填写模型的节点
 - **WHEN** 管理员保存一个 Base URL 有效但 Model 为空的节点
-- **THEN** 系统 MUST 将节点模型归一为 `sileader/qwen3guard:0.6b`
+- **THEN** 系统 MUST 将节点模型归一为 `meta-llama/Llama-Guard-3-8B`
 
 #### Scenario: 管理员探测节点
 - **WHEN** 管理员请求探测一个节点
