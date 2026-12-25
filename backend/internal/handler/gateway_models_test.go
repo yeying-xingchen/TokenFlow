@@ -169,6 +169,10 @@ func (s *gatewayModelsAccountRepoStub) ListModelAvailabilityCandidates(ctx conte
 }
 
 func newGatewayModelsHandlerForTest(repo service.AccountRepository, routeRepo ...service.CompositeModelRouteRepository) *GatewayHandler {
+	return newGatewayModelsHandlerWithChannel(repo, nil, routeRepo...)
+}
+
+func newGatewayModelsHandlerWithChannel(repo service.AccountRepository, channels *service.ChannelService, routeRepo ...service.CompositeModelRouteRepository) *GatewayHandler {
 	var resolver *service.CompositeRouteResolver
 	if len(routeRepo) > 0 {
 		resolver = service.NewCompositeRouteResolver(routeRepo[0])
@@ -177,7 +181,7 @@ func newGatewayModelsHandlerForTest(repo service.AccountRepository, routeRepo ..
 		gatewayService: service.NewGatewayService(
 			repo,
 			nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil,
-			nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, resolver, nil, nil,
+			nil, nil, nil, nil, nil, nil, nil, nil, nil, channels, nil, resolver, nil, nil,
 		),
 	}
 }
@@ -277,18 +281,11 @@ func TestGatewayCodexModels_NonOpenAIGroupsUseMappedModels(t *testing.T) {
 			modalities: []string{"text", "image"},
 		},
 		{
-			name:       "DeepSeek",
-			platform:   service.PlatformDeepseek,
-			model:      "deepseek-v4-pro",
-			efforts:    []string{"low", "high", "max"},
-			modalities: []string{"text"},
-		},
-		{
 			name:       "provider-qualified Claude",
 			platform:   service.PlatformAnthropic,
 			model:      "anthropic/claude-sonnet-4-6",
 			efforts:    []string{"low", "medium", "high", "max"},
-			modalities: []string{"text"},
+			modalities: []string{"text", "image"},
 		},
 	}
 
@@ -995,7 +992,7 @@ func TestGatewayModels_CompositeCustomModelsListFiltersAcrossConcretePlatforms(t
 
 	var got gatewayModelsResponseForTest
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
-	require.Equal(t, []string{"gemini-2.5-flash", "ag-custom-model", "gpt-5.5", "kimi-custom", "glm-custom", "deepseek-custom", "minimax-custom"}, modelIDsForTest(got.Data))
+	require.Equal(t, []string{"gemini-2.5-flash", "ag-custom-model", "gpt-5.5"}, modelIDsForTest(got.Data))
 }
 
 func TestGatewayModels_CompositeUnmappedAccountsFallbackToLinkedPlatformsOnly(t *testing.T) {
@@ -1095,84 +1092,6 @@ func TestDefaultModelIDsForPlatform_TypeSafeUsesJev(t *testing.T) {
 	require.Equal(t, []string{"jev-latest"}, defaultModelIDsForPlatform(service.PlatformTypeSafe))
 }
 
-func TestGatewayCodexModels_DeepSeekWithoutMappingUsesDeepSeekDefaults(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-	const groupID int64 = 130
-	h := newGatewayModelsHandlerForTest(&gatewayModelsAccountRepoStub{
-		byGroup: map[int64][]service.Account{
-			groupID: {
-				{
-					ID:          1,
-					Platform:    service.PlatformDeepseek,
-					Status:      service.StatusActive,
-					Schedulable: true,
-					Credentials: map[string]any{},
-				},
-			},
-		},
-	})
-
-	rec := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(rec)
-	c.Request = httptest.NewRequest(http.MethodGet, "/models?client_version=0.150.0", nil)
-	c.Set(string(middleware2.ContextKeyAPIKey), &service.APIKey{
-		Group: &service.Group{ID: groupID, Platform: service.PlatformDeepseek},
-	})
-
-	h.CodexModels(c)
-
-	require.Equal(t, http.StatusOK, rec.Code)
-	var got codexModelsResponseForTest
-	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
-	slugs := make([]string, 0, len(got.Models))
-	for _, model := range got.Models {
-		slugs = append(slugs, model.Slug)
-	}
-	require.Contains(t, slugs, "deepseek-v4-pro")
-	require.Contains(t, slugs, "deepseek-v4-flash")
-	require.NotContains(t, slugs, "claude-sonnet-4-6")
-	require.NotContains(t, slugs, "claude-opus-4-6")
-}
-
-func TestGatewayCodexModels_OmitsWildcardMappingKeys(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-	const groupID int64 = 131
-	h := newGatewayModelsHandlerForTest(&gatewayModelsAccountRepoStub{
-		byGroup: map[int64][]service.Account{
-			groupID: {
-				{
-					ID:       1,
-					Platform: service.PlatformDeepseek,
-					Credentials: map[string]any{
-						"model_mapping": map[string]any{
-							"foo-*":           "deepseek-v4-pro",
-							"deepseek-v4-pro": "deepseek-v4-pro",
-						},
-					},
-				},
-			},
-		},
-	})
-
-	rec := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(rec)
-	c.Request = httptest.NewRequest(http.MethodGet, "/models?client_version=0.150.0", nil)
-	c.Set(string(middleware2.ContextKeyAPIKey), &service.APIKey{
-		Group: &service.Group{ID: groupID, Platform: service.PlatformDeepseek},
-	})
-
-	h.CodexModels(c)
-
-	require.Equal(t, http.StatusOK, rec.Code)
-	var got codexModelsResponseForTest
-	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
-	slugs := make([]string, 0, len(got.Models))
-	for _, model := range got.Models {
-		slugs = append(slugs, model.Slug)
-	}
-	require.Equal(t, []string{"deepseek-v4-pro"}, slugs)
-}
-
 func TestGatewayModels_CustomModelsListKeepsConcreteModelAllowedByWildcardMapping(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
@@ -1216,108 +1135,6 @@ func TestGatewayModels_CustomModelsListKeepsConcreteModelAllowedByWildcardMappin
 	var got gatewayModelsResponseForTest
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
 	require.Equal(t, []string{"claude-sonnet-4-6"}, modelIDsForTest(got.Data))
-}
-
-func TestGatewayModels_AnthropicCustomModelsListIncludesOAuthClaudeAndMappedDeepSeek(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
-	groupID := int64(28)
-	h := newGatewayModelsHandlerForTest(
-		&gatewayModelsAccountRepoStub{
-			byGroup: map[int64][]service.Account{
-				groupID: {
-					{
-						ID:       1,
-						Platform: service.PlatformAnthropic,
-						Type:     service.AccountTypeOAuth,
-					},
-					{
-						ID:       2,
-						Platform: service.PlatformAnthropic,
-						Type:     service.AccountTypeAPIKey,
-						Credentials: map[string]any{
-							"model_mapping": map[string]any{
-								"deepseek-v4-pro": "deepseek-v4-pro",
-							},
-						},
-					},
-				},
-			},
-		},
-	)
-
-	rec := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(rec)
-	c.Request = httptest.NewRequest(http.MethodGet, "/v1/models", nil)
-	c.Set(string(middleware2.ContextKeyAPIKey), &service.APIKey{
-		Group: &service.Group{
-			ID:       groupID,
-			Platform: service.PlatformAnthropic,
-			ModelAllowlist: service.GroupModelAllowlist{
-				Enabled: true,
-				Models:  []string{"claude-fable-5", "claude-opus-4-8", "deepseek-v4-pro"},
-			},
-		},
-	})
-
-	h.Models(c)
-
-	require.Equal(t, http.StatusOK, rec.Code)
-
-	var got gatewayModelsResponseForTest
-	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
-	require.Equal(t, []string{"claude-fable-5", "claude-opus-4-8", "deepseek-v4-pro"}, modelIDsForTest(got.Data))
-}
-
-func TestGatewayModels_AnthropicCustomModelsListDisabledKeepsMappedModelList(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
-	groupID := int64(29)
-	h := newGatewayModelsHandlerForTest(
-		&gatewayModelsAccountRepoStub{
-			byGroup: map[int64][]service.Account{
-				groupID: {
-					{
-						ID:       1,
-						Platform: service.PlatformAnthropic,
-						Type:     service.AccountTypeOAuth,
-					},
-					{
-						ID:       2,
-						Platform: service.PlatformAnthropic,
-						Type:     service.AccountTypeAPIKey,
-						Credentials: map[string]any{
-							"model_mapping": map[string]any{
-								"deepseek-v4-pro": "deepseek-v4-pro",
-							},
-						},
-					},
-				},
-			},
-		},
-	)
-
-	rec := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(rec)
-	c.Request = httptest.NewRequest(http.MethodGet, "/v1/models", nil)
-	c.Set(string(middleware2.ContextKeyAPIKey), &service.APIKey{
-		Group: &service.Group{
-			ID:       groupID,
-			Platform: service.PlatformAnthropic,
-			ModelAllowlist: service.GroupModelAllowlist{
-				Enabled: false,
-				Models:  []string{"claude-fable-5", "deepseek-v4-pro"},
-			},
-		},
-	})
-
-	h.Models(c)
-
-	require.Equal(t, http.StatusOK, rec.Code)
-
-	var got gatewayModelsResponseForTest
-	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
-	require.Equal(t, []string{"deepseek-v4-pro"}, modelIDsForTest(got.Data))
 }
 
 func TestGatewayModels_AnthropicCustomModelsListIncludesOAuthClaudeWithoutMappings(t *testing.T) {
@@ -1967,4 +1784,145 @@ func TestGatewayModels_CompositeCodexRouteLookupErrorKeepsFallback(t *testing.T)
 			}
 		})
 	}
+}
+
+func TestGatewayCodexModels_OmitsWildcardMappingKeys(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	const groupID int64 = 131
+	h := newGatewayModelsHandlerForTest(&gatewayModelsAccountRepoStub{
+		byGroup: map[int64][]service.Account{
+			groupID: {
+				{
+					ID:       1,
+					Platform: service.PlatformGrok,
+					Credentials: map[string]any{
+						"model_mapping": map[string]any{
+							"foo-*":    "grok-4.6",
+							"grok-4.6": "grok-4.6",
+						},
+					},
+				},
+			},
+		},
+	})
+
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodGet, "/models?client_version=0.150.0", nil)
+	c.Set(string(middleware2.ContextKeyAPIKey), &service.APIKey{
+		Group: &service.Group{ID: groupID, Platform: service.PlatformGrok},
+	})
+
+	h.CodexModels(c)
+
+	require.Equal(t, http.StatusOK, rec.Code)
+	var got codexModelsResponseForTest
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+	slugs := make([]string, 0, len(got.Models))
+	for _, model := range got.Models {
+		slugs = append(slugs, model.Slug)
+	}
+	require.Equal(t, []string{"grok-4.6"}, slugs)
+}
+
+func TestGatewayModels_AnthropicCustomModelsListIncludesOAuthClaudeAndMappedCustom(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	groupID := int64(28)
+	h := newGatewayModelsHandlerForTest(
+		&gatewayModelsAccountRepoStub{
+			byGroup: map[int64][]service.Account{
+				groupID: {
+					{
+						ID:       1,
+						Platform: service.PlatformAnthropic,
+						Type:     service.AccountTypeOAuth,
+					},
+					{
+						ID:       2,
+						Platform: service.PlatformAnthropic,
+						Type:     service.AccountTypeAPIKey,
+						Credentials: map[string]any{
+							"model_mapping": map[string]any{
+								"gpt-5.5": "gpt-5.5",
+							},
+						},
+					},
+				},
+			},
+		},
+	)
+
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodGet, "/v1/models", nil)
+	c.Set(string(middleware2.ContextKeyAPIKey), &service.APIKey{
+		Group: &service.Group{
+			ID:       groupID,
+			Platform: service.PlatformAnthropic,
+			ModelAllowlist: service.GroupModelAllowlist{
+				Enabled: true,
+				Models:  []string{"claude-fable-5", "claude-opus-4-8", "gpt-5.5"},
+			},
+		},
+	})
+
+	h.Models(c)
+
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	var got gatewayModelsResponseForTest
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+	require.Equal(t, []string{"claude-fable-5", "claude-opus-4-8", "gpt-5.5"}, modelIDsForTest(got.Data))
+}
+
+func TestGatewayModels_AnthropicCustomModelsListDisabledKeepsMappedModelList(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	groupID := int64(29)
+	h := newGatewayModelsHandlerForTest(
+		&gatewayModelsAccountRepoStub{
+			byGroup: map[int64][]service.Account{
+				groupID: {
+					{
+						ID:       1,
+						Platform: service.PlatformAnthropic,
+						Type:     service.AccountTypeOAuth,
+					},
+					{
+						ID:       2,
+						Platform: service.PlatformAnthropic,
+						Type:     service.AccountTypeAPIKey,
+						Credentials: map[string]any{
+							"model_mapping": map[string]any{
+								"gpt-5.5": "gpt-5.5",
+							},
+						},
+					},
+				},
+			},
+		},
+	)
+
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodGet, "/v1/models", nil)
+	c.Set(string(middleware2.ContextKeyAPIKey), &service.APIKey{
+		Group: &service.Group{
+			ID:       groupID,
+			Platform: service.PlatformAnthropic,
+			ModelAllowlist: service.GroupModelAllowlist{
+				Enabled: false,
+				Models:  []string{"claude-fable-5", "gpt-5.5"},
+			},
+		},
+	})
+
+	h.Models(c)
+
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	var got gatewayModelsResponseForTest
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+	require.Equal(t, []string{"gpt-5.5"}, modelIDsForTest(got.Data))
 }

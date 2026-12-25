@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"math"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -268,6 +269,409 @@ func (s *CNProviderQuotaService) resolveProxyURL(ctx context.Context, account *A
 		}
 	}
 	return ""
+}
+
+// zhipuQuotaURL 根据 base_url 解析智谱额度端点（与数据面推理域名同主机）。
+func zhipuQuotaURL(baseURL string) string {
+	return zhipuQuotaHost(baseURL) + "/api/monitor/usage/quota/limit"
+}
+
+// kimiQuotaURL 根据 base_url 解析 Kimi For Coding 额度端点。
+// cc-switch query_kimi 固定探测 https://api.kimi.com/coding/v1/usages
+// （实测 /coding/usages 无 /v1 → 404）。coding/v1（CC 协议默认）与
+// coding（Anthropic 协议默认）两种 base 统一剥掉尾部后拼回 /v1/usages，
+// 协议切换不影响额度探测端点。
+func kimiQuotaURL(baseURL string) string {
+	base := strings.TrimSuffix(strings.TrimRight(baseURL, "/"), "/v1")
+	return base + "/v1/usages"
+}
+
+// minimaxQuotaURL 根据推理域名选择 Token Plan / Coding Plan 额度主机。
+// api.minimax.cn uses the M Plan endpoint documented at
+// https://platform.minimax.cn/docs/m-plan/usage-rules. Older hosts keep their existing endpoints.
+func minimaxQuotaURL(baseURL string) string {
+	if isMiniMaxCNBaseURL(baseURL) {
+		return "https://api.minimax.cn/backend/account/token_plan/remains_percent"
+	}
+	if strings.Contains(strings.ToLower(baseURL), "minimax.io") {
+		return "https://api.minimax.io/v1/api/openplatform/coding_plan/remains"
+	}
+	return "https://api.minimaxi.com/v1/api/openplatform/coding_plan/remains"
+}
+
+func zhipuQuotaHost(baseURL string) string {
+	switch u := strings.ToLower(baseURL); {
+	case strings.Contains(u, "bigmodel.cn"):
+		return "https://open.bigmodel.cn"
+	case strings.Contains(u, "z.ai"):
+		return "https://api.z.ai"
+	default:
+		// 国产优先：未知域名回落国内站（与前端 zhipu 预设一致）。
+		return "https://open.bigmodel.cn"
+	}
+}
+
+// normalizeZhipuPrefixedID ensures a BigModel team identifier carries its required
+// prefix (e.g. "org-" or "proj_"). BigModel silently returns HTTP 200 with an empty
+// `data: {}` payload when bare IDs without prefixes are sent in team quota headers.
+func normalizeZhipuPrefixedID(raw, prefix string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	if len(trimmed) >= len(prefix) && strings.EqualFold(trimmed[:len(prefix)], prefix) {
+		rest := trimmed[len(prefix):]
+		if rest == "" {
+			return ""
+		}
+		return prefix + rest
+	}
+	return prefix + trimmed
+}
+
+func normalizeZhipuOrganizationID(raw string) string {
+	return normalizeZhipuPrefixedID(raw, "org-")
+}
+
+func normalizeZhipuProjectID(raw string) string {
+	return normalizeZhipuPrefixedID(raw, "proj_")
+}
+
+// parseKimiUsageTiers 解析 Kimi For Coding 的 /usages 响应。
+//
+// Kimi 目前并存两种套餐形态：
+//
+//   - 老套餐（5h + 7d）：limits[].detail.{limit,remaining,resetTime} → 5h
+//     （取首个 detail），顶层 usage.{limit,remaining,resetTime} → 周窗口，
+//     utilization = (limit-remaining)/limit*100。
+//   - 新套餐（5h + 月度）：不再有顶层 usage，改由 usages.limit_5h /
+//     usages.limit_7d / usages.limit_month_total / usages.limit_month_code
+//     以 used_ratio（0-1）+ reset_time 上报。月度 total 与 code 任一耗尽都会
+//     限流，因此 monthly 取两者较大用量、较早重置时间。
+//
+// 两者同时出现时 used_ratio 优先（比 counts 更贴近官方口径），顶层 usage 仅兜底；
+// usages.limit_5h 只在 limits[] 没有 detail 时补位，避免重复产出 5h 档。
+func parseKimiUsageTiers(body []byte) []CNQuotaTier {
+	var tiers []CNQuotaTier
+
+	hasFiveHour := false
+	if limits := gjson.GetBytes(body, "limits"); limits.IsArray() {
+		limits.ForEach(func(_, item gjson.Result) bool {
+			detail := item.Get("detail")
+			if !detail.Exists() {
+				return true
+			}
+			// 字段节点存在不等于数值可信：limit/remaining 必须可解析、limit>0、
+			// remaining 落在 [0, limit]，否则跳过该条（`{"detail":{}}` 或 limit=0
+			// 不能产出一个「已用 0%」的伪窗口，那会掩盖真实的额度耗尽状态）。
+			limit, okLimit := cnParseF64(detail.Get("limit").Value())
+			remaining, okRemaining := cnParseF64(detail.Get("remaining").Value())
+			if !okLimit || !okRemaining || limit <= 0 || remaining < 0 || remaining > limit {
+				return true
+			}
+			util := (limit - remaining) / limit * 100
+			tiers = append(tiers, CNQuotaTier{
+				Window:      "5h",
+				UsedPercent: util,
+				ResetAt:     cnNormalizeResetTime(detail.Get("resetTime").Value()),
+			})
+			hasFiveHour = true
+			return false // 取首个有效 detail 作为 5h 窗口
+		})
+	}
+	if !hasFiveHour {
+		if tier, ok := kimiUsedRatioTier(body, "limit_5h", "5h"); ok {
+			tiers = append(tiers, tier)
+			hasFiveHour = true
+		}
+	}
+
+	// 周窗口：usages.limit_7d 优先，顶层 usage（老套餐单数）兜底。
+	if tier, ok := kimiUsedRatioTier(body, "limit_7d", "weekly"); ok {
+		tiers = append(tiers, tier)
+	} else if usage := gjson.GetBytes(body, "usage"); usage.Exists() {
+		limit, okLimit := cnParseF64(usage.Get("limit").Value())
+		remaining, okRemaining := cnParseF64(usage.Get("remaining").Value())
+		if okLimit && okRemaining && limit > 0 && remaining >= 0 && remaining <= limit {
+			tiers = append(tiers, CNQuotaTier{
+				Window:      "weekly",
+				UsedPercent: (limit - remaining) / limit * 100,
+				ResetAt:     cnNormalizeResetTime(usage.Get("resetTime").Value()),
+			})
+		}
+	}
+
+	// 月度限额（新套餐）：total 与 code 是两个**独立**的限流窗口，任一耗尽都会限流。
+	// 用量取两者较大值；重置时间取**较晚**者——取较早会在另一个窗口仍耗尽时提前
+	// 解除预停调（例如 total 到 11-26 才恢复、code 到 11-20 恢复）。宁可晚回池，
+	// 不可提前撞 429。
+	total, hasTotal := kimiUsedRatioTier(body, "limit_month_total", "monthly")
+	code, hasCode := kimiUsedRatioTier(body, "limit_month_code", "monthly")
+	if hasTotal || hasCode {
+		monthly := total
+		if !hasTotal {
+			monthly = code
+		} else if hasCode {
+			if code.UsedPercent > monthly.UsedPercent {
+				monthly.UsedPercent = code.UsedPercent
+			}
+			if code.ResetAt != "" && (monthly.ResetAt == "" || code.ResetAt > monthly.ResetAt) {
+				monthly.ResetAt = code.ResetAt
+			}
+		}
+		tiers = append(tiers, monthly)
+	}
+
+	return tiers
+}
+
+// kimiUsedRatioTier 解析 usages.<key>.{used_ratio,reset_time} 为窗口档位。
+// used_ratio 是 0-1 比例，输出换算为百分比；键缺失、不可解析或越界返回 false。
+func kimiUsedRatioTier(body []byte, key, window string) (CNQuotaTier, bool) {
+	node := gjson.GetBytes(body, "usages."+key)
+	if !node.Exists() {
+		return CNQuotaTier{}, false
+	}
+	ratioNode := node.Get("used_ratio")
+	if !ratioNode.Exists() {
+		return CNQuotaTier{}, false
+	}
+	ratio, ok := cnParseF64(ratioNode.Value())
+	if !ok {
+		return CNQuotaTier{}, false
+	}
+	// 必须落在上游声明区间 [0,1]：越界值（例如把百分数 65 直接塞进 used_ratio）
+	// 会算出 6500%，NaN/Inf 同理不可信。
+	if ratio < 0 || ratio > 1 {
+		return CNQuotaTier{}, false
+	}
+	return CNQuotaTier{
+		Window:      window,
+		UsedPercent: ratio * 100,
+		ResetAt:     cnNormalizeResetTime(node.Get("reset_time").Value()),
+	}, true
+}
+
+// parseMiniMaxUsageTiers 解析 MiniMax Token Plan / Coding Plan remains 响应。
+//
+// 只取 general 额度池。新版 M Plan 直接提供已用百分比，旧版提供剩余百分比。
+func parseMiniMaxUsageTiers(body []byte) []CNQuotaTier {
+	remains := gjson.GetBytes(body, "model_remains")
+	if !remains.IsArray() {
+		return nil
+	}
+	var general gjson.Result
+	remains.ForEach(func(_, item gjson.Result) bool {
+		if strings.EqualFold(strings.TrimSpace(item.Get("model_name").String()), "general") {
+			general = item
+			return false
+		}
+		return true
+	})
+	if !general.Exists() {
+		return nil
+	}
+
+	var tiers []CNQuotaTier
+	if used, ok := miniMaxWindowUsage(general, "current_interval"); ok {
+		tiers = append(tiers, CNQuotaTier{
+			Window:      "5h",
+			UsedPercent: used,
+			ResetAt:     minimaxResetTime(general.Get("end_time")),
+		})
+	}
+	if used, ok := miniMaxWindowUsage(general, "current_weekly"); ok {
+		tiers = append(tiers, CNQuotaTier{
+			Window:      "weekly",
+			UsedPercent: used,
+			ResetAt:     minimaxResetTime(general.Get("weekly_end_time")),
+		})
+	}
+	return tiers
+}
+
+func miniMaxWindowUsage(general gjson.Result, prefix string) (float64, bool) {
+	status := general.Get(prefix + "_status").Int()
+	// 1 = active, 2 = exhausted, 3 = no limit. Legacy interval data can
+	// omit its status, while the weekly pool requires an explicit status.
+	if status == 2 {
+		return 100, true
+	}
+	if status == 3 || (prefix == "current_weekly" && status != 1) {
+		return 0, false
+	}
+	if raw := general.Get(prefix + "_used_percent"); raw.Exists() {
+		used, ok := cnParseF64(strings.TrimSuffix(strings.TrimSpace(raw.String()), "%"))
+		return used, ok && used >= 0 && used <= 100
+	}
+	remaining, ok := cnParseF64(general.Get(prefix + "_remaining_percent").Value())
+	if !ok {
+		return 0, false
+	}
+	return math.Max(0, 100-remaining), true
+}
+
+func minimaxResetTime(v gjson.Result) string {
+	if !v.Exists() {
+		return ""
+	}
+	ms := v.Int()
+	if ms <= 0 {
+		return cnNormalizeResetTime(v.Value())
+	}
+	if ms < 1_000_000_000_000 {
+		return time.Unix(ms, 0).UTC().Format(time.RFC3339)
+	}
+	return time.UnixMilli(ms).UTC().Format(time.RFC3339)
+}
+
+// cnZhipuWindow 标识智谱额度条目（TOKENS_LIMIT / CREDIT_LIMIT）所属窗口。
+type cnZhipuWindow int
+
+const (
+	cnZhipuWindowUnknown cnZhipuWindow = iota
+	cnZhipuWindow5h
+	cnZhipuWindowWeekly
+)
+
+// classifyZhipuWindowUnit 按 unit 字段判定窗口类型（3=5h，6=weekly）。
+// unit 缺失或未识别时返回 Unknown，由调用方走 reset 时间启发式兜底。
+func classifyZhipuWindowUnit(unit int64) cnZhipuWindow {
+	switch unit {
+	case 3:
+		return cnZhipuWindow5h
+	case 6:
+		return cnZhipuWindowWeekly
+	default:
+		return cnZhipuWindowUnknown
+	}
+}
+
+// parseZhipuTokenTiers 解析智谱额度响应 data.limits 为 5h + weekly 两档。
+//
+// 分类优先级（对齐 cc-switch parse_zhipu_token_tiers，issue #3036）：
+//  1. 显式 unit 字段（3=5h / 6=weekly）——不能用 reset 排序代替，周期末尾
+//     周窗口会比 5h 更早重置，时间排序必然标反。
+//  2. unit 缺失/未识别：无 nextResetTime 的条目优先归 5h（0% 状态下 5h 桶可能
+//     没有 reset），其余按 reset 升序依次填入仍空缺的槽位。
+//
+// CREDIT_LIMIT（信用额度）与 TOKENS_LIMIT（token 窗口）度量不同：两者同时返回时
+// 只让 TOKENS_LIMIT 参与 5h/weekly 槽位竞争，避免信用额度百分比污染阈值停调
+// 快照；仅当无任何 TOKENS_LIMIT 条目时才降级用 CREDIT_LIMIT 展示 —— 此时
+// CREDIT_LIMIT 同样按 unit 分类（它也携带 unit），不依赖 reset 时间排序。
+// 老套餐只回 1 条 TOKENS_LIMIT，自然降级为仅 5h；新套餐回 2 条。
+func parseZhipuTokenTiers(data gjson.Result) []CNQuotaTier {
+	type entry struct {
+		resetMs    int64
+		hasReset   bool
+		percentage float64
+		resetISO   string
+		unit       int64
+	}
+	var (
+		fiveHour     entry
+		fiveHourSet  bool
+		weekly       entry
+		weeklySet    bool
+		unclassified []entry
+	)
+
+	classify := func(unit int64, e entry) {
+		switch classifyZhipuWindowUnit(unit) {
+		case cnZhipuWindow5h:
+			if !fiveHourSet {
+				fiveHour, fiveHourSet = e, true
+			} else {
+				unclassified = append(unclassified, e)
+			}
+		case cnZhipuWindowWeekly:
+			if !weeklySet {
+				weekly, weeklySet = e, true
+			} else {
+				unclassified = append(unclassified, e)
+			}
+		default:
+			unclassified = append(unclassified, e)
+		}
+	}
+	var creditFallback []entry
+	hasTokensLimit := false
+
+	data.Get("limits").ForEach(func(_, item gjson.Result) bool {
+		limitType := strings.ToUpper(strings.TrimSpace(item.Get("type").String()))
+		if limitType != "TOKENS_LIMIT" && limitType != "CREDIT_LIMIT" {
+			return true
+		}
+		// percentage 缺失/非数字/NaN/越界时不能默认 0：那会产出一个「已用 0%」的
+		// 合法窗口，既掩盖真实耗尽状态，也会被缺席清理当成有效快照落库。
+		percentage, okPercentage := cnParseF64(item.Get("percentage").Value())
+		if !okPercentage || percentage < 0 || percentage > 100 {
+			return true
+		}
+		var (
+			resetMs  int64
+			hasReset bool
+			resetISO string
+		)
+		if nr := item.Get("nextResetTime"); nr.Exists() {
+			switch nr.Type {
+			case gjson.Number:
+				resetMs = nr.Int()
+				hasReset = resetMs > 0
+				resetISO = cnMillisToRFC3339(resetMs)
+			case gjson.String:
+				resetISO = cnNormalizeResetTime(nr.String())
+				hasReset = resetISO != ""
+			}
+		}
+		e := entry{resetMs: resetMs, hasReset: hasReset, percentage: percentage, resetISO: resetISO, unit: item.Get("unit").Int()}
+		if limitType == "TOKENS_LIMIT" {
+			hasTokensLimit = true
+			classify(e.unit, e)
+		} else {
+			creditFallback = append(creditFallback, e)
+		}
+		return true
+	})
+
+	// 无任何 TOKENS_LIMIT 条目（部分套餐只报信用额度）：降级用 CREDIT_LIMIT 展示。
+	// CREDIT_LIMIT 条目同样带 unit（3=5h / 6=weekly；实测 GLM Coding Plan 两条窗口
+	// 都是 CREDIT_LIMIT），必须和 TOKENS_LIMIT 一样先按 unit 显式分类 —— 否则会退化
+	// 成 reset 时间启发式，而周期末尾周窗口比 5h 更早重置，时间排序必然把两档标反。
+	if !hasTokensLimit {
+		for _, e := range creditFallback {
+			if classifyZhipuWindowUnit(e.unit) != cnZhipuWindowUnknown {
+				classify(e.unit, e)
+				continue
+			}
+			unclassified = append(unclassified, e)
+		}
+	}
+
+	// 无 reset 的条目排前，再按 reset 升序，依次填入仍空缺的槽位。
+	sort.SliceStable(unclassified, func(i, j int) bool {
+		if unclassified[i].hasReset != unclassified[j].hasReset {
+			return !unclassified[i].hasReset
+		}
+		return unclassified[i].resetMs < unclassified[j].resetMs
+	})
+	for _, e := range unclassified {
+		switch {
+		case !fiveHourSet:
+			fiveHour, fiveHourSet = e, true
+		case !weeklySet:
+			weekly, weeklySet = e, true
+		}
+	}
+
+	var tiers []CNQuotaTier
+	if fiveHourSet {
+		tiers = append(tiers, CNQuotaTier{Window: "5h", UsedPercent: fiveHour.percentage, ResetAt: fiveHour.resetISO})
+	}
+	if weeklySet {
+		tiers = append(tiers, CNQuotaTier{Window: "weekly", UsedPercent: weekly.percentage, ResetAt: weekly.resetISO})
+	}
+	return tiers
 }
 
 // cnQuotaExtraUpdates 根据 tier 列表构造 provider 维度的 Extra 快照更新。

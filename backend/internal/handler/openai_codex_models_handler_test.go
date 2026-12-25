@@ -292,74 +292,6 @@ func TestCodexModelsAPIKeyCacheDoesNotLeakGroupFilters(t *testing.T) {
 	require.True(t, sawGroupB)
 }
 
-func TestCodexModelsSupplementsConfiguredModelsWithUnmappedAccountDefaults(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-	groupID := int64(44)
-	repo := &codexModelsFailoverAccountRepo{accounts: []service.Account{
-		{
-			ID:          1,
-			Name:        "ark-compatible",
-			Platform:    service.PlatformOpenAI,
-			Type:        service.AccountTypeAPIKey,
-			Status:      service.StatusActive,
-			Schedulable: true,
-			Priority:    0,
-			Concurrency: 1,
-			Credentials: map[string]any{
-				"api_key":  "sk-ark",
-				"base_url": "https://ark.example/v1",
-				"model_mapping": map[string]any{
-					"glm-5.3": "glm-5.3",
-				},
-			},
-		},
-		{
-			ID:          2,
-			Name:        "chatgpt-oauth",
-			Platform:    service.PlatformOpenAI,
-			Type:        service.AccountTypeOAuth,
-			Status:      service.StatusActive,
-			Schedulable: true,
-			Priority:    1,
-			Concurrency: 1,
-			Credentials: map[string]any{
-				"access_token": "oauth-test",
-			},
-		},
-	}}
-	upstream := &codexModelsFailoverHTTPUpstream{firstStatus: http.StatusNotFound}
-	gatewayService := service.NewOpenAIGatewayService(
-		repo,
-		nil, nil, nil, nil, nil, nil, &config.Config{RunMode: config.RunModeSimple}, nil, nil, nil, nil, nil,
-		upstream,
-		nil, nil, nil, nil, nil, nil, nil, nil,
-	)
-	handler := &OpenAIGatewayHandler{gatewayService: gatewayService}
-
-	recorder := performCodexModelsRequestForGroup(t, handler, &service.Group{
-		ID:       groupID,
-		Platform: service.PlatformOpenAI,
-	}, "")
-
-	if got := upstream.calls(); len(got) != 0 {
-		t.Fatalf("upstream account calls: got %v, want none", got)
-	}
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("status: got %d, want %d; body=%s", recorder.Code, http.StatusOK, recorder.Body.String())
-	}
-	var envelope struct {
-		Models []map[string]any `json:"models"`
-	}
-	if err := json.Unmarshal(recorder.Body.Bytes(), &envelope); err != nil {
-		t.Fatalf("decode body: %v; body=%s", err, recorder.Body.String())
-	}
-	require.Contains(t, codexHandlerManifestSlugs(t, recorder), "gpt-5.6-sol")
-	require.Contains(t, codexHandlerManifestSlugs(t, recorder), "glm-5.3")
-	for _, model := range envelope.Models {
-		require.Contains(t, model, "supported_reasoning_levels")
-	}
-}
-
 func TestCodexModelsUnmappedParentAndSparkShadowHonorCustomListAndETag(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	const sparkModel = "gpt-5.3-codex-spark"
@@ -1028,5 +960,73 @@ func TestCodexModelsDiscoveryProjectsWildcardMappingWithoutAllowlist(t *testing.
 			second := performCodexModelsRequestForGroup(t, handler, group, first.Header().Get("ETag"))
 			require.Equal(t, http.StatusNotModified, second.Code)
 		})
+	}
+}
+
+func TestCodexModelsSupplementsConfiguredModelsWithUnmappedAccountDefaults(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	groupID := int64(44)
+	repo := &codexModelsFailoverAccountRepo{accounts: []service.Account{
+		{
+			ID:          1,
+			Name:        "ark-compatible",
+			Platform:    service.PlatformOpenAI,
+			Type:        service.AccountTypeAPIKey,
+			Status:      service.StatusActive,
+			Schedulable: true,
+			Priority:    0,
+			Concurrency: 1,
+			Credentials: map[string]any{
+				"api_key":  "sk-ark",
+				"base_url": "https://ark.example/v1",
+				"model_mapping": map[string]any{
+					"custom-ark-model": "custom-ark-model",
+				},
+			},
+		},
+		{
+			ID:          2,
+			Name:        "chatgpt-oauth",
+			Platform:    service.PlatformOpenAI,
+			Type:        service.AccountTypeOAuth,
+			Status:      service.StatusActive,
+			Schedulable: true,
+			Priority:    1,
+			Concurrency: 1,
+			Credentials: map[string]any{
+				"access_token": "oauth-test",
+			},
+		},
+	}}
+	upstream := &codexModelsFailoverHTTPUpstream{firstStatus: http.StatusNotFound}
+	gatewayService := service.NewOpenAIGatewayService(
+		repo,
+		nil, nil, nil, nil, nil, nil, &config.Config{RunMode: config.RunModeSimple}, nil, nil, nil, nil, nil,
+		upstream,
+		nil, nil, nil, nil, nil, nil, nil, nil,
+	)
+	handler := &OpenAIGatewayHandler{gatewayService: gatewayService}
+
+	recorder := performCodexModelsRequestForGroup(t, handler, &service.Group{
+		ID:       groupID,
+		Platform: service.PlatformOpenAI,
+	}, "")
+
+	if got := upstream.calls(); len(got) != 0 {
+		t.Fatalf("upstream account calls: got %v, want none", got)
+	}
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status: got %d, want %d; body=%s", recorder.Code, http.StatusOK, recorder.Body.String())
+	}
+	var envelope struct {
+		Models []map[string]any `json:"models"`
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &envelope); err != nil {
+		t.Fatalf("decode body: %v; body=%s", err, recorder.Body.String())
+	}
+	require.Contains(t, codexHandlerManifestSlugs(t, recorder), "gpt-5.6-sol")
+	require.Contains(t, codexHandlerManifestSlugs(t, recorder), "custom-ark-model")
+	for _, model := range envelope.Models {
+		require.Contains(t, model, "supported_reasoning_levels")
 	}
 }
