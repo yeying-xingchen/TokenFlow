@@ -58,16 +58,23 @@ func deriveCompatPromptCacheKey(req *apicompat.ChatCompletionsRequest, mappedMod
 		}
 	}
 
-	firstUserCaptured := false
+	// Match routing's stable prefix: later system/developer reminders are
+	// per-turn context, not a different conversation. Keep their content in
+	// the forwarded request, but don't rotate its upstream cache identity.
+	prefixOpen := true
+messagePrefix:
 	for _, msg := range req.Messages {
-		switch strings.TrimSpace(msg.Role) {
-		case "system":
-			seedParts = append(seedParts, "system="+normalizeCompatSeedJSON(msg.Content))
-		case "user":
-			if !firstUserCaptured {
-				seedParts = append(seedParts, "first_user="+normalizeCompatSeedJSON(msg.Content))
-				firstUserCaptured = true
+		role := strings.TrimSpace(msg.Role)
+		switch role {
+		case "system", "developer":
+			if prefixOpen {
+				seedParts = append(seedParts, role+"="+normalizeCompatSeedJSON(msg.Content))
 			}
+		case "user":
+			seedParts = append(seedParts, "first_user="+normalizeCompatSeedJSON(msg.Content))
+			break messagePrefix
+		default:
+			prefixOpen = false
 		}
 	}
 

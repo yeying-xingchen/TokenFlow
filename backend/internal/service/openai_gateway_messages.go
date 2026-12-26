@@ -1188,7 +1188,7 @@ func (s *OpenAIGatewayService) handleAnthropicStreamingResponse(
 			sse = held.String() + sse
 			held.Reset()
 		}
-		if _, err := fmt.Fprint(c.Writer, sse); err != nil {
+		if _, err := c.Writer.WriteString(sse); err != nil {
 			return err
 		}
 		clientOutputStarted = true
@@ -1204,27 +1204,30 @@ func (s *OpenAIGatewayService) handleAnthropicStreamingResponse(
 
 	// processDataLine handles a single "data: ..." SSE line from upstream.
 	processDataLine := func(payload string) bool {
-		payload = string(restoreCodexToolNamesFromContext(c, []byte(payload)))
 		if firstChunk {
 			firstChunk = false
 			ms := int(time.Since(startTime).Milliseconds())
 			firstTokenMs = &ms
 		}
-		if countSearch {
-			searchCount += countGrokNativeSearchCallsInSSEDataDedup([]byte(payload), streamSearchSeen)
-			searchCount = grokSearchCountWithTerminalUsage(searchCount, []byte(payload))
+		event, plain := apicompat.ParsePlainResponsesDelta(payload)
+		if !plain {
+			payload = string(restoreCodexToolNamesFromContext(c, []byte(payload)))
+			if countSearch {
+				searchCount += countGrokNativeSearchCallsInSSEDataDedup([]byte(payload), streamSearchSeen)
+				searchCount = grokSearchCountWithTerminalUsage(searchCount, []byte(payload))
+			}
+			var decoded apicompat.ResponsesStreamEvent
+			if err := json.Unmarshal([]byte(payload), &decoded); err != nil {
+				logger.L().Warn("openai messages stream: failed to parse event",
+					zap.Error(err),
+					zap.String("request_id", requestID),
+				)
+				return false
+			}
+			event = decoded
+			observer.ObserveOpenAI([]byte(payload), event.Type)
+			s.parseSSEUsageBytesWithType([]byte(payload), event.Type, &usage)
 		}
-
-		var event apicompat.ResponsesStreamEvent
-		if err := json.Unmarshal([]byte(payload), &event); err != nil {
-			logger.L().Warn("openai messages stream: failed to parse event",
-				zap.Error(err),
-				zap.String("request_id", requestID),
-			)
-			return false
-		}
-		observer.ObserveOpenAI([]byte(payload), event.Type)
-		s.parseSSEUsageBytesWithType([]byte(payload), event.Type, &usage)
 
 		eventType := strings.TrimSpace(event.Type)
 		isBareErrorEvent := eventType == "error"

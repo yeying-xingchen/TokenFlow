@@ -7,11 +7,71 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 )
+
+func TestForwardOpenAIWSV2_FlushesFirstVisibleTokenBeforeNextBatch(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	for _, tc := range []struct {
+		name       string
+		emptyFirst bool
+		intervalMS int
+	}{
+		{"batch_only", false, 0},
+		{"empty_first", true, 0},
+		{"sparse_stream", false, 10},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newOpenAIResponseFlushRecorder()
+			c, _ := gin.CreateTestContext(w)
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+			cfg := newOpenAIWSV2TestConfig()
+			cfg.Gateway.OpenAIWS.EventFlushBatchSize = 16
+			cfg.Gateway.OpenAIWS.EventFlushIntervalMS = tc.intervalMS
+			events := [][]byte{[]byte(`{"type":"response.created","response":{"id":"resp_first"}}`)}
+			if tc.emptyFirst {
+				events = append(events, []byte(`{"type":"response.output_text.delta","delta":""}`))
+			}
+			events = append(events,
+				[]byte(`{"type":"response.output_text.delta","delta":"first"}`),
+				[]byte(`{"type":"response.output_text.delta","delta":"second"}`),
+				[]byte(`{"type":"response.completed","response":{"id":"resp_first","usage":{"input_tokens":1,"output_tokens":2}}}`))
+			pool := newOpenAIWSConnPool(cfg)
+			t.Cleanup(pool.Close)
+			conn := &openAIWSCaptureConn{events: events}
+			if tc.intervalMS > 0 {
+				conn.readDelays = []time.Duration{0, 0, 0, 100 * time.Millisecond}
+			}
+			pool.setClientDialerForTest(&openAIWSCaptureDialer{conn: conn})
+			svc := &OpenAIGatewayService{cfg: cfg, openaiWSPool: pool, cache: &stubGatewayCache{},
+				openaiWSResolver: NewOpenAIWSProtocolResolver(cfg), httpUpstream: &httpUpstreamRecorder{}}
+			account := &Account{ID: 5884, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Status: StatusActive, Concurrency: 1,
+				Credentials: map[string]any{"api_key": "sk-test"}, Extra: map[string]any{"responses_websockets_v2_enabled": true}}
+			result, err := svc.Forward(context.Background(), c, account, []byte(`{"model":"gpt-5.5","stream":true,"input":"hi"}`))
+			require.NoError(t, err)
+			require.True(t, result.OpenAIWSMode)
+			require.Equal(t, 2, result.Usage.OutputTokens)
+			body, flushes := w.snapshot()
+			require.GreaterOrEqual(t, len(flushes), 2)
+			first := flushes[len(flushes)-2]
+			if tc.intervalMS > 0 {
+				require.GreaterOrEqual(t, len(flushes), 3, "second token must not wait for a delayed terminal")
+				require.Contains(t, first, `"delta":"second"`)
+				require.NotContains(t, first, "response.completed")
+				first = flushes[len(flushes)-3]
+			}
+			require.Contains(t, first, "response.created")
+			require.Contains(t, first, `"delta":"first"`)
+			require.NotContains(t, first, `"delta":"second"`)
+			require.Contains(t, body, `"delta":"second"`)
+			require.Contains(t, body, "response.completed")
+		})
+	}
+}
 
 // HTTP POST /v1/responses -> forwardOpenAIWSV2 keeps the canonical outbound
 // tier separate from response.completed.service_tier for usage-time billing.

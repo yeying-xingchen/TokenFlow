@@ -102,7 +102,13 @@ func promptCacheKeyFromAnthropicMetadataSession(req *apicompat.AnthropicRequest)
 	if err := json.Unmarshal(req.Metadata, &metadata); err != nil {
 		return ""
 	}
-	parsed := ParseMetadataUserID(metadata.UserID)
+	return anthropicMetadataSessionSeed(metadata.UserID)
+}
+
+// Use the same parsed device/account/session tuple for routing and upstream
+// cache identity. Opaque user IDs alone are not conversation identifiers.
+func anthropicMetadataSessionSeed(userID string) string {
+	parsed := ParseMetadataUserID(userID)
 	if parsed == nil || strings.TrimSpace(parsed.SessionID) == "" {
 		return ""
 	}

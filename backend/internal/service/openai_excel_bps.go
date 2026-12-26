@@ -908,19 +908,24 @@ func (s *OpenAIGatewayService) forwardExcelBPS(ctx context.Context, c *gin.Conte
 	cacheCreationAsInput := account.IsExcelBPSCacheCreationAsInputEnabled()
 	for scanner.Next(ctx, 0, heartbeat.C, keepalive) {
 		line := scanner.Text()
-		if strings.HasPrefix(line, "data: ") {
-			payload := []byte(strings.TrimPrefix(line, "data: "))
-			kind := gjson.GetBytes(payload, "type").String()
-			s.parseSSEUsageBytes(payload, &result.Usage)
+		if raw, dataLine := strings.CutPrefix(line, "data: "); dataLine {
+			kind := gjson.Get(raw, "type").String()
+			// The bridge emits compact JSON. Do not copy and reparse every
+			// text delta looking for absent accounting fields.
+			mayHaveUsage := strings.Contains(raw, `"usage"`) || strings.Contains(raw, `\u`)
+			if mayHaveUsage {
+				s.parseSSEUsageBytesWithType(streamEventBytes(raw), kind, &result.Usage)
+			}
 			if len(compactOutput) > 0 && (kind == "response.completed" || kind == "response.failed" || kind == "response.cancelled" || kind == "response.incomplete") {
 				subtractImagePolicyUsage(&result.Usage, compactUsage)
 			}
-			if cacheCreationAsInput {
-				payload, err = excelBPSDownstreamUsage(payload)
-				if err != nil {
+			if cacheCreationAsInput && mayHaveUsage {
+				normalized, normalizeErr := excelBPSDownstreamUsage([]byte(raw))
+				if normalizeErr != nil {
 					return fail(http.StatusBadGateway, "basispoints_usage_invalid", "Excel BPS usage could not be normalized")
 				}
-				line = "data: " + string(payload)
+				raw = string(normalized)
+				line = "data: " + raw
 			}
 			if result.FirstTokenMs == nil && (kind == "response.output_text.delta" || kind == "response.output_item.added") {
 				ms := int(time.Since(start).Milliseconds())
@@ -928,6 +933,7 @@ func (s *OpenAIGatewayService) forwardExcelBPS(ctx context.Context, c *gin.Conte
 			}
 			switch kind {
 			case "response.completed", "response.failed", "response.cancelled", "response.incomplete", "error":
+				payload := []byte(raw)
 				bridgeFailure = basispoints.ParseBridgeFailure(payload)
 				if kind != "response.completed" && bridgeFailure == nil {
 					s.rateLimitService.observeQualityStatus(ctx, account, openAIStreamFailureStatus(payload, extractOpenAISSEErrorMessage(payload)))

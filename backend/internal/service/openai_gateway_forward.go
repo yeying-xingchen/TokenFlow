@@ -124,27 +124,36 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 		body = normalizedBody
 	}
 	bodyValidated := isOpenAIRequestBodyJSONValidated(c)
-	legacyIngressBody, legacyIngressChanged, legacyIngressErr := normalizeOpenAIResponsesLegacyIngressValidated(s.cfg, body, bodyValidated)
-	if legacyIngressErr != nil {
-		return nil, legacyIngressErr
+	// Reuse one root walk for validated Responses input. Every rewrite below
+	// returns a new slice, invalidating the borrowed offsets and hints.
+	var requestView openAIRequestView
+	if bodyValidated && account.IsOpenAI() && parseRawJSONView(body).IsObject() {
+		requestView = newOpenAIRequestView(body)
 	}
-	if legacyIngressChanged {
-		body = legacyIngressBody
+	if !requestView.matchesBody(body) || requestView.hasLegacyFields {
+		body, _, err = normalizeOpenAIResponsesLegacyIngressValidated(s.cfg, body, bodyValidated)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if account.IsOpenAI() {
-		cleaned, _, cleanErr := dropOpenAIPlaceholderTools(body)
-		if cleanErr != nil {
-			return nil, cleanErr
+		if requestView.matchesBody(body) {
+			body, _, err = dropOpenAIPlaceholderToolsFromArray(body, requestView.Tools)
+		} else {
+			body, _, err = dropOpenAIPlaceholderTools(body)
 		}
-		body = cleaned
+		if err != nil {
+			return nil, err
+		}
 	}
 	// 在分流到 passthrough / Codex transform / 原生 ChatCompletions 之前统一修正
 	// 显式为 null 的工具 Schema type，否则 upstream 的 400 会被归一成可重试的 502，
 	// 同一份坏定义在账号池里反复重放。
-	if sanitizedToolBody, toolSchemaSanitized, toolSchemaErr := sanitizeOpenAIResponsesToolSchemasForPlatform(body, account.Platform); toolSchemaErr != nil {
-		return nil, toolSchemaErr
-	} else if toolSchemaSanitized {
-		body = sanitizedToolBody
+	if !requestView.matchesBody(body) || requestView.mayNeedToolSchemaRepair() {
+		body, _, err = sanitizeOpenAIResponsesToolSchemasForPlatform(body, account.Platform)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if account.IsOpenAIOAuthLike() {
 		reasoningBody, reasoningChanged, reasoningErr := normalizeOpenAIResponsesReasoningMode(body, account.GetMappedModel(gjson.GetBytes(body, "model").String()))
@@ -210,7 +219,9 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 	nativeCNResponses := account.UsesNativeCNResponses()
 
 	originalBody := body
-	requestView := newOpenAIRequestView(body)
+	if !requestView.matchesBody(body) {
+		requestView = newOpenAIRequestView(body)
+	}
 	rememberOpenCodeInboundSessionFromView(c, requestView)
 	reqModel, reqStream, promptCacheKey := requestView.Model, requestView.Stream, requestView.PromptCacheKey
 	originalModel := reqModel
@@ -230,7 +241,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 				apiKeyBodyChanged = true
 			}
 		}
-		if compactPath || requestView.StoreIsFalse {
+		if (compactPath || requestView.StoreIsFalse) && (!bodyValidated || requestView.duplicateInputOrTools || openAIStoreFalseReplayMayChange(requestView.Input)) {
 			if normalized, changed, normalizeErr := normalizeOpenAIAPIKeyStoreFalseReasoningReplay(body, compactPath); normalizeErr != nil {
 				return nil, normalizeErr
 			} else if changed {
@@ -343,7 +354,14 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 		reasoningEffort := extractOpenAIReasoningEffortFromView(requestView, mappedModel)
 		// 国产模型默认 effort 补充：也要用 mappedModel 判定是否是 passback-required 上游。
 		reasoningEffort = ApplyThinkingEnabledFallback(reasoningEffort, body, mappedModel)
-		return s.forwardOpenAIPassthrough(
+		// Only reuse checks on the exact immutable input seen by the common
+		// preparation above. Rewrites (including tool stripping) and callers
+		// without validated ingress must still take the full compatibility path.
+		var preparedView *openAIRequestView
+		if bodyValidated && !requestView.duplicateInputOrTools && requestView.matchesBody(canonicalImageIntentBody) && (account.IsOpenAIApiKey() || account.IsOpenAIOAuthLike()) {
+			preparedView = &requestView
+		}
+		return s.forwardOpenAIPassthroughWithView(
 			ctx,
 			c,
 			account,
@@ -354,6 +372,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 			reasoningEffort,
 			reqStream,
 			startTime,
+			preparedView,
 		)
 	}
 
@@ -640,8 +659,8 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 		}
 		// Stage the fallback before credential scoping so the body and HTTP
 		// session headers use the same seed as an explicit client cache key.
-		if _, provided := decoded["prompt_cache_key"]; !provided && !compatMessagesBridge && account.IsOpenAIOAuth() {
-			if key := responsesHeaderPromptCacheKey(c, apiKeyID); key != "" {
+		if _, provided := decoded["prompt_cache_key"]; !provided && !compatMessagesBridge && account.IsOpenAIOAuth() && !requestView.HasPromptCacheKey {
+			if key := responsesHeaderPromptCacheKey(c, apiKeyID, requestView.ClientMetadata); key != "" {
 				decoded["prompt_cache_key"] = key
 				markDecodedModified()
 			}
@@ -687,6 +706,13 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 			promptCacheKey = currentPromptCacheKey
 		} else if codexResult.PromptCacheKey != "" {
 			promptCacheKey = codexResult.PromptCacheKey
+		}
+	} else if account.IsOpenAIApiKey() && !compatMessagesBridge && !requestView.HasPromptCacheKey {
+		// Only extend native, official Responses requests. Third-party relays
+		// may reject unknown fields; raw passthrough has already branched off.
+		if key := responsesHeaderPromptCacheKey(c, apiKeyID, requestView.ClientMetadata); key != "" &&
+			isOfficialOpenAIModelsBaseURL(account.GetOpenAIBaseURL()) && shouldAutoInjectPromptCacheKeyForCompat(upstreamModel) {
+			markPatchSet("prompt_cache_key", key)
 		}
 	}
 
@@ -1738,6 +1764,8 @@ func (s *OpenAIGatewayService) buildUpstreamRequest(ctx context.Context, c *gin.
 		// compact 上游是 unary JSON 协议：API-key 账号也显式声明 Accept，
 		// 避免 OpenAI 兼容网关按 SSE 返回（#3777 期望行为 4）。
 		req.Header.Set("accept", "application/json")
+	} else if isStream && account.IsOpenAI() && req.Header.Get("Accept") == "" {
+		req.Header.Set("Accept", "text/event-stream")
 	}
 
 	// Apply custom User-Agent if configured
@@ -1799,15 +1827,17 @@ func (s *OpenAIGatewayService) codexIdentityOverrideUA(account *Account) string 
 	return account.GetOpenAIUserAgent()
 }
 
-// Header-only clients can have sticky scheduling without an upstream cache
-// identity. Only use explicit session headers, never a content or request ID.
-func responsesHeaderPromptCacheKey(c *gin.Context, apiKeyID int64) string {
-	if apiKeyID <= 0 || GetOpenAIClientTransport(c) != OpenAIClientTransportHTTP || c.Request == nil || c.Request.URL == nil ||
+// Only use explicit session or thread signals, never a content or request ID.
+func responsesHeaderPromptCacheKey(c *gin.Context, apiKeyID int64, metadata ...gjson.Result) string {
+	if apiKeyID <= 0 || c == nil || GetOpenAIClientTransport(c) != OpenAIClientTransportHTTP || c.Request == nil || c.Request.URL == nil ||
 		!strings.HasSuffix(strings.TrimRight(c.Request.URL.Path, "/"), "/responses") {
 		return ""
 	}
 	session := sanitizeSessionID(explicitOpenAIHeaderSessionID(c))
 	if session == "" {
+		if len(metadata) != 0 {
+			return responsesThreadCacheKey(c, apiKeyID, metadata[0])
+		}
 		return ""
 	}
 	return deriveStableUUIDv4(fmt.Sprintf("sub2api:responses-cache:v1:%d:%s", apiKeyID, session))

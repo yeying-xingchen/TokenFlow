@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/cespare/xxhash/v2"
+	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
 )
 
@@ -25,6 +26,8 @@ type openAISessionRootFields struct {
 	eventType          gjson.Result
 	response           gjson.Result
 	promptCacheKey     gjson.Result
+	clientMetadata     gjson.Result
+	metadata           gjson.Result
 	previousResponseID gjson.Result
 	model              gjson.Result
 	tools              gjson.Result
@@ -75,8 +78,10 @@ func scanOpenAISessionRootFields(body []byte) (fields openAISessionRootFields, d
 		instructionsBit
 		messagesBit
 		inputBit
+		clientMetadataBit
+		metadataBit
 		allSessionRootBits = typeBit | responseBit | promptCacheKeyBit | previousResponseIDBit |
-			modelBit | toolsBit | functionsBit | instructionsBit | messagesBit | inputBit
+			modelBit | toolsBit | functionsBit | instructionsBit | messagesBit | inputBit | clientMetadataBit | metadataBit
 	)
 
 	var seen uint16
@@ -107,6 +112,16 @@ func scanOpenAISessionRootFields(body []byte) (fields openAISessionRootFields, d
 			if seen&promptCacheKeyBit == 0 {
 				fields.promptCacheKey = value
 				seen |= promptCacheKeyBit
+			}
+		case "client_metadata":
+			if seen&clientMetadataBit == 0 {
+				fields.clientMetadata = value
+				seen |= clientMetadataBit
+			}
+		case "metadata":
+			if seen&metadataBit == 0 {
+				fields.metadata = value
+				seen |= metadataBit
 			}
 		case "previous_response_id":
 			if seen&previousResponseIDBit == 0 {
@@ -288,6 +303,10 @@ func writeOpenAIContentSessionSeedFromFields(w io.Writer, fields openAISessionRo
 // deriveOpenAIBodySessionHashes 在单遍零拷贝顶层扫描中提取显式 body 会话键或流式计算内容兜底哈希，
 // 与 explicitOpenAIRequestSessionID + deriveOpenAIContentSessionSeed + deriveOpenAISessionHashes 字节等价。
 func deriveOpenAIBodySessionHashes(body []byte, isGrok bool) (currentHash string, legacyHash string) {
+	return deriveOpenAIRequestSessionHashes(nil, body, isGrok)
+}
+
+func deriveOpenAIRequestSessionHashes(c *gin.Context, body []byte, isGrok bool) (currentHash string, legacyHash string) {
 	fields, directRoot, ok := scanOpenAISessionRootFields(body)
 	if !ok {
 		return "", ""
@@ -300,8 +319,21 @@ func deriveOpenAIBodySessionHashes(body []byte, isGrok bool) (currentHash string
 		eventType := strings.ToLower(strings.TrimSpace(fields.eventType.String()))
 		if strings.HasPrefix(eventType, "response.") && fields.response.Exists() && fields.response.IsObject() {
 			explicitID = strings.TrimSpace(fields.response.Get("prompt_cache_key").String())
+			if !fields.clientMetadata.Exists() {
+				fields.clientMetadata = fields.response.Get("client_metadata")
+			}
 		} else {
 			explicitID = strings.TrimSpace(fields.promptCacheKey.String())
+		}
+		if explicitID == "" && !isGrok && c != nil && c.Request != nil && c.Request.URL != nil {
+			keyID := getAPIKeyIDFromContext(c)
+			if keyID > 0 && strings.HasSuffix(strings.TrimRight(c.Request.URL.Path, "/"), "/messages") {
+				if seed := anthropicMetadataSessionSeed(fields.metadata.Get("user_id").Str); seed != "" {
+					explicitID = fmt.Sprintf("sub2api:messages-session:v1:%d:%s", keyID, seed)
+				}
+			} else {
+				explicitID = responsesThreadCacheKey(c, keyID, fields.clientMetadata)
+			}
 		}
 	}
 

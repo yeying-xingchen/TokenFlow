@@ -21,10 +21,10 @@ func isOpenAIResponsesLiteHeader(value string) bool {
 }
 
 func isOpenAIResponsesLiteWebSocketPayload(body []byte) bool {
-	if len(body) == 0 || !gjson.ValidBytes(body) {
+	if len(body) == 0 || (!bytes.Contains(body, []byte(responsesLiteWSMetadataKey)) && !JSONMayEscapePlainASCII(body)) {
 		return false
 	}
-	return isOpenAIResponsesLiteHeader(gjson.GetBytes(body, "client_metadata."+responsesLiteWSMetadataKey).String())
+	return isOpenAIResponsesLiteHeader(gjson.GetBytes(body, "client_metadata."+responsesLiteWSMetadataKey).String()) && gjson.ValidBytes(body)
 }
 
 // ImageGenerationPermissionMessage returns the stable end-user error text for disabled groups.

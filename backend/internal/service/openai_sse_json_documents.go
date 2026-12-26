@@ -59,15 +59,37 @@ func splitOpenAIConcatenatedJSONDocuments(payload []byte) ([][]byte, bool) {
 }
 
 type openAISSEJSONDocumentScanner struct {
-	scanner  *bufio.Scanner
-	pending  []string
-	current  string
-	buffered []string
-	inEvent  bool
+	scanner           *bufio.Scanner
+	pending           []string
+	current           string
+	buffered          []string
+	inEvent           bool
+	nextBlankBuffered bool
 }
 
 func newOpenAISSEJSONDocumentScanner(scanner *bufio.Scanner) *openAISSEJSONDocumentScanner {
 	return &openAISSEJSONDocumentScanner{scanner: scanner}
+}
+
+// The async reader can send a data line and its separator through the queue
+// together, but must never read ahead over the network to fill a batch. The
+// split function sees exactly what Scanner already has in its buffer.
+func (s *openAISSEJSONDocumentScanner) trackBufferedBoundary(split bufio.SplitFunc) bufio.SplitFunc {
+	return func(data []byte, atEOF bool) (int, []byte, error) {
+		advance, token, err := split(data, atEOF)
+		s.nextBlankBuffered = token != nil && advance < len(data) &&
+			(data[advance] == '\n' || (data[advance] == '\r' && advance+1 < len(data) && data[advance+1] == '\n'))
+		return advance, token, err
+	}
+}
+
+func (s *openAISSEJSONDocumentScanner) takeBufferedBoundary() bool {
+	if !s.nextBlankBuffered || !s.inEvent || len(s.pending) != 0 || len(s.buffered) != 0 || !strings.HasPrefix(s.current, "data:") {
+		return false
+	}
+	// Consume the known blank through the normal split so the transport
+	// byte/line limits reset exactly once. Synthetic repair lines stay separate.
+	return s.Scan()
 }
 
 // Some relays use an empty data field as a heartbeat. JSON clients try to

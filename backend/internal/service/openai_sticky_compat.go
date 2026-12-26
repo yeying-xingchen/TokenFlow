@@ -36,6 +36,15 @@ func DeriveSessionHashFromSeed(seed string) string {
 	return currentHash
 }
 
+// DeriveRequestSessionHash replaces both hashes when a protocol-specific
+// session supersedes a content fallback. Otherwise the legacy Redis key can
+// point to a different conversation even though the primary key changed.
+func DeriveRequestSessionHash(c *gin.Context, seed string) string {
+	current, legacy := deriveOpenAISessionHashes(seed)
+	attachOpenAILegacySessionHashToGin(c, legacy)
+	return current
+}
+
 func deriveOpenAISessionHashes(sessionID string) (currentHash string, legacyHash string) {
 	normalized := strings.TrimSpace(sessionID)
 	if normalized == "" {

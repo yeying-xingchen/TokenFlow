@@ -2,13 +2,16 @@ package basispoints
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"strings"
 	"sync"
+
+	"github.com/Wei-Shaw/sub2api/internal/pkg/apicompat"
+	"github.com/tidwall/sjson"
 )
 
 type protocolError struct{ error }
@@ -97,6 +100,23 @@ func (b *Bridge) transformWithRepairs(ctx context.Context, reader io.Reader, wri
 	var terminalResponse object
 	emitted := make(map[string]bool)
 	pendingTools := make(map[string]bool)
+	var scratch []byte
+	writeEvent := func(kind string, raw []byte) error {
+		frame := scratch[:0]
+		if size := len(kind) + len(raw) + len("event: \ndata: \n\n"); size > cap(frame) {
+			frame = make([]byte, 0, max(512, size))
+			if size <= 4096 {
+				scratch = frame
+			}
+		}
+		frame = append(frame, "event: "...)
+		frame = append(frame, kind...)
+		frame = append(frame, "\ndata: "...)
+		frame = append(frame, raw...)
+		frame = append(frame, '\n', '\n')
+		_, err := writer.Write(frame)
+		return err
+	}
 	emit := func(kind string, payload object) error {
 		payload["type"] = kind
 		payload["sequence_number"] = sequence
@@ -105,7 +125,7 @@ func (b *Bridge) transformWithRepairs(ctx context.Context, reader io.Reader, wri
 		if err != nil {
 			return err
 		}
-		_, err = fmt.Fprintf(writer, "event: %s\ndata: %s\n\n", kind, raw)
+		err = writeEvent(kind, raw)
 		if err == nil && b.clientStream && hasVisibleStreamContent(kind, payload) {
 			visibleContent = true
 		}
@@ -140,6 +160,25 @@ func (b *Bridge) transformWithRepairs(ctx context.Context, reader io.Reader, wri
 	process := func(event string, data []byte) error {
 		if string(data) == "[DONE]" {
 			return nil
+		}
+		// Only unstructured, single-line text can bypass the object codec.
+		// Tool arguments and structured answers stay withheld until validated.
+		// Renumber even when the upstream supplied a sequence: filtered tool
+		// events must not leave gaps in the downstream stream.
+		if b.structured == nil && len(data) <= 4096 && !bytes.ContainsAny(data, "\r\n") {
+			if delta, plain := apicompat.ParsePlainResponsesDelta(string(data)); plain &&
+				(delta.Type == "response.output_text.delta" || delta.Type == "response.reasoning_summary_text.delta") {
+				raw, err := sjson.SetBytes(data, "sequence_number", sequence)
+				if err != nil {
+					return err
+				}
+				sequence++
+				if err := writeEvent(delta.Type, raw); err != nil {
+					return err
+				}
+				visibleContent = visibleContent || b.clientStream
+				return nil
+			}
 		}
 		var payload object
 		if decode(data, &payload) != nil || payload == nil {
@@ -363,35 +402,44 @@ func hasVisibleStreamContent(kind string, payload object) bool {
 	return false
 }
 
+var eventScanBuffers = sync.Pool{New: func() any { return new([64 << 10]byte) }}
+
 func readEvents(reader io.Reader, consume func(string, []byte) error) error {
+	buf := eventScanBuffers.Get().(*[64 << 10]byte)
+	defer eventScanBuffers.Put(buf)
 	scanner := bufio.NewScanner(reader)
-	scanner.Buffer(make([]byte, 64*1024), 16<<20)
-	var data strings.Builder
+	scanner.Buffer(buf[:0], 16<<20)
+	var data []byte
 	event := ""
 	flush := func() error {
-		if data.Len() == 0 {
+		if len(data) == 0 {
 			event = ""
 			return nil
 		}
-		err := consume(event, []byte(strings.TrimSuffix(data.String(), "\n")))
-		data.Reset()
+		// Each event owns its bytes; consumers may keep them after Scan.
+		err := consume(event, data[:len(data)-1])
+		data = nil
 		event = ""
 		return err
 	}
 	for scanner.Scan() {
-		line := scanner.Text()
-		if line == "" {
+		line := scanner.Bytes()
+		if len(line) == 0 {
 			if err := flush(); err != nil {
 				return err
 			}
-		} else if strings.HasPrefix(line, "event:") {
-			event = strings.TrimSpace(strings.TrimPrefix(line, "event:"))
-		} else if strings.HasPrefix(line, "data:") {
-			_, _ = data.WriteString(strings.TrimPrefix(strings.TrimPrefix(line, "data:"), " "))
-			_ = data.WriteByte('\n')
-			if data.Len() > 16<<20 {
+		} else if name, ok := bytes.CutPrefix(line, []byte("event:")); ok {
+			event = string(bytes.TrimSpace(name))
+		} else if part, ok := bytes.CutPrefix(line, []byte("data:")); ok {
+			part = bytes.TrimPrefix(part, []byte(" "))
+			if len(part)+1 > (16<<20)-len(data) {
 				return protocolError{fmt.Errorf("basispoints SSE event exceeds 16 MiB")}
 			}
+			if data == nil {
+				data = make([]byte, 0, len(part)+1)
+			}
+			data = append(data, part...)
+			data = append(data, '\n')
 		}
 	}
 	if err := scanner.Err(); err != nil {

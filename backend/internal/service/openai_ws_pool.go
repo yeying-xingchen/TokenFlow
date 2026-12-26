@@ -636,6 +636,22 @@ func (c *openAIWSConn) readMessageWithContextTimeout(parent context.Context, tim
 	if timeout <= 0 {
 		return c.readMessage(parent)
 	}
+	// A prefetched message can be consumed without allocating and immediately
+	// cancelling a per-read timeout. Check again under the read lock; if the
+	// queue has drained, use the regular bounded read below.
+	if c.ws != nil && c.readerLoopPending() && parent.Err() == nil && c.readMu.TryLock() {
+		select {
+		case payload, ok := <-c.readerLoopResults:
+			c.readMu.Unlock()
+			if !ok {
+				return nil, c.readerLoopError()
+			}
+			c.touch()
+			return payload, nil
+		default:
+			c.readMu.Unlock()
+		}
+	}
 	readCtx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 	return c.readMessage(readCtx)

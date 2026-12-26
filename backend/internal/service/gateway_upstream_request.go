@@ -761,7 +761,7 @@ func evaluateAnthropicBetaPolicy(ctx context.Context, settingsService *SettingSe
 	if settingsService == nil {
 		return betaPolicyResult{}
 	}
-	settings, err := settingsService.GetBetaPolicySettings(ctx)
+	settings, err := settingsService.anthropicRequestPolicy.get(ctx, settingsService.GetBetaPolicySettings)
 	if err != nil || settings == nil {
 		return betaPolicyResult{}
 	}
@@ -943,7 +943,7 @@ func (s *GatewayService) checkBetaPolicyBlockForTokens(ctx context.Context, toke
 	if s.settingService == nil || len(tokens) == 0 {
 		return nil
 	}
-	settings, err := s.settingService.GetBetaPolicySettings(ctx)
+	settings, err := s.settingService.anthropicRequestPolicy.get(ctx, s.settingService.GetBetaPolicySettings)
 	if err != nil || settings == nil {
 		return nil
 	}

@@ -17,23 +17,25 @@ var errOpenAISSEFirstOutput = errors.New("upstream SSE first output timeout")
 // downstream. Closing an HTTP response body must interrupt Read; shutdown joins
 // the reader before returning its buffer to the pool.
 type openAISSEReadPump struct {
-	body      io.ReadCloser
-	events    chan openAISSEReadEvent
-	stop      chan struct{}
-	done      chan struct{}
-	closeOnce sync.Once
-	lastRead  atomic.Int64
-	text      string
-	err       error
+	body         io.ReadCloser
+	events       chan openAISSEReadEvent
+	stop         chan struct{}
+	done         chan struct{}
+	closeOnce    sync.Once
+	lastRead     atomic.Int64
+	text         string
+	err          error
+	pendingBlank bool
 	// Consumer-owned semantic deadline and reusable timer; upstream heartbeats do not clear it.
 	firstOutputDeadline time.Time
 	timer               *time.Timer
 }
 
 type openAISSEReadEvent struct {
-	line string
-	err  error
-	eof  bool
+	line     string
+	err      error
+	eof      bool
+	boundary bool
 }
 
 type openAISSEActivityReader struct{ pump *openAISSEReadPump }
@@ -61,6 +63,7 @@ func newOpenAISSEReadPump(body io.ReadCloser, maxLineSize int) *openAISSEReadPum
 		scanner := bufio.NewScanner(openAISSEActivityReader{pump: p})
 		scanner.Buffer(buf[:0], maxLineSize)
 		documents := newOpenAISSEJSONDocumentScanner(scanner)
+		scanner.Split(documents.trackBufferedBoundary(bufio.ScanLines))
 		send := func(e openAISSEReadEvent) bool {
 			select {
 			case p.events <- e:
@@ -70,7 +73,8 @@ func newOpenAISSEReadPump(body io.ReadCloser, maxLineSize int) *openAISSEReadPum
 			}
 		}
 		for documents.Scan() {
-			if !send(openAISSEReadEvent{line: documents.Text()}) {
+			line := documents.Text()
+			if !send(openAISSEReadEvent{line: line, boundary: documents.takeBufferedBoundary()}) {
 				return
 			}
 		}
@@ -115,12 +119,24 @@ func (p *openAISSEReadPump) resetTimer(d time.Duration) <-chan time.Time {
 	return p.timer.C
 }
 
+func (p *openAISSEReadPump) deliver(e openAISSEReadEvent) bool {
+	p.text, p.err, p.pendingBlank = e.line, e.err, e.boundary
+	return !e.eof
+}
+
 // Next invokes heartbeat on the consumer goroutine. Downstream heartbeat bytes
 // never refresh lastRead. A timeout is terminal, NOT proof of an unsent request.
 func (p *openAISSEReadPump) Next(ctx context.Context, idle time.Duration, heartbeatCh <-chan time.Time, heartbeat func()) bool {
 	if err := ctx.Err(); err != nil {
 		p.err = err
 		return false
+	}
+	// Dispatch an already-read separator before a heartbeat can split the
+	// event. The consumer still receives the same sequence of scanner lines.
+	if p.pendingBlank {
+		p.pendingBlank = false
+		p.text = ""
+		return true
 	}
 	if !p.firstOutputDeadline.IsZero() && !time.Now().Before(p.firstOutputDeadline) {
 		p.err = errOpenAISSEFirstOutput
@@ -130,8 +146,7 @@ func (p *openAISSEReadPump) Next(ctx context.Context, idle time.Duration, heartb
 	// immediately without touching the runtime timer heap.
 	select {
 	case e := <-p.events:
-		p.text, p.err = e.line, e.err
-		return !e.eof
+		return p.deliver(e)
 	default:
 	}
 
@@ -153,8 +168,7 @@ func (p *openAISSEReadPump) Next(ctx context.Context, idle time.Duration, heartb
 	for {
 		select {
 		case e := <-p.events:
-			p.text, p.err = e.line, e.err
-			return !e.eof
+			return p.deliver(e)
 		case <-ctx.Done():
 			p.err = ctx.Err()
 			return false
@@ -162,8 +176,7 @@ func (p *openAISSEReadPump) Next(ctx context.Context, idle time.Duration, heartb
 			// Give an already-read terminal/usage event precedence over timeout.
 			select {
 			case e := <-p.events:
-				p.text, p.err = e.line, e.err
-				return !e.eof
+				return p.deliver(e)
 			default:
 			}
 			if !p.firstOutputDeadline.IsZero() && !time.Now().Before(p.firstOutputDeadline) {

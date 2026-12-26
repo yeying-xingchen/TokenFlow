@@ -812,7 +812,10 @@ func dropOpenAIPlaceholderTools(body []byte) ([]byte, bool, error) {
 	if !bytes.Contains(body, []byte(`"tools"`)) && !JSONMayEscapePlainASCII(body) {
 		return body, false, nil
 	}
-	tools := parseRawJSONView(body).Get("tools")
+	return dropOpenAIPlaceholderToolsFromArray(body, parseRawJSONView(body).Get("tools"))
+}
+
+func dropOpenAIPlaceholderToolsFromArray(body []byte, tools gjson.Result) ([]byte, bool, error) {
 	if !tools.IsArray() {
 		return body, false, nil
 	}
@@ -982,6 +985,13 @@ func normalizeOpenAIResponsesReasoningContentReplayWithInput(body []byte, input 
 		return body, false, fmt.Errorf("serialize normalized OpenAI reasoning content replay: %w", err)
 	}
 	return normalized, true, nil
+}
+
+// For validated input these are the only item types/fields touched by the
+// store=false replay pass. Leave escaped spellings to its full decoder.
+func openAIStoreFalseReplayMayChange(input gjson.Result) bool {
+	return input.IsArray() && (strings.Contains(input.Raw, "reasoning") || strings.Contains(input.Raw, "item_reference") ||
+		strings.Contains(input.Raw, `"call_id"`) || JSONMayEscapePlainASCII(streamEventBytes(input.Raw)))
 }
 
 func normalizeOpenAIAPIKeyStoreFalseReasoningReplay(body []byte, knownStoreFalse bool) ([]byte, bool, error) {
@@ -1321,6 +1331,8 @@ type openAIRequestView struct {
 	Model                     string
 	Stream                    bool
 	PromptCacheKey            string
+	HasPromptCacheKey         bool
+	ClientMetadata            gjson.Result
 	PreviousResponseID        string
 	HasPreviousResponseID     bool
 	ServiceTier               string
@@ -1343,6 +1355,9 @@ type openAIRequestView struct {
 	HasSafetyIdentifier       bool
 	HasPromptCacheOptions     bool
 	Input                     gjson.Result
+	Tools                     gjson.Result
+	hasLegacyFields           bool
+	duplicateInputOrTools     bool
 	patches                   []openAIRequestPatch
 	patchesDisabled           bool
 }
@@ -1351,6 +1366,25 @@ type openAIRequestPatch struct {
 	path   string
 	delete bool
 	value  any
+}
+
+func (v *openAIRequestView) matchesBody(body []byte) bool {
+	return v != nil && len(body) > 0 && len(v.body) == len(body) && &body[0] == &v.body[0]
+}
+
+// Tool schemas can only be under tools or under parameters/input_schema in
+// an input item (including additional_tools). Don't probe an entire conversation
+// for every regex/union hint. Ambiguous inputs keep the original full walk.
+func (v *openAIRequestView) mayNeedToolSchemaRepair() bool {
+	if v.duplicateInputOrTools || !utf8.Valid(v.body) {
+		return true
+	}
+	tools := streamEventBytes(v.Tools.Raw)
+	if openAIResponsesBodyMayNeedToolParameterRepair(tools) || openAIResponsesBodyMayContainUnsupportedRegex(tools) {
+		return true
+	}
+	input := v.Input.Raw
+	return strings.Contains(input, `"parameters"`) || strings.Contains(input, `"input_schema"`) || JSONMayEscapePlainASCII(streamEventBytes(input))
 }
 
 func newOpenAIRequestView(body []byte) openAIRequestView {
@@ -1380,13 +1414,7 @@ func newOpenAIRequestView(body []byte) openAIRequestView {
 		safetyIdentifierField
 		promptCacheOptionsField
 		inputField
-		allRequestViewFields = modelField | streamField | promptCacheKeyField |
-			previousResponseIDField | serviceTierField | reasoningField | reasoningEffortTopField |
-			metadataField | instructionsField | storeField | parallelToolCallsField |
-			textVerbosityField | textFormatTypeField | responseFormatField |
-			maxOutputTokensField | maxTokensField |
-			maxCompletionTokensField | promptCacheRetentionField | safetyIdentifierField |
-			promptCacheOptionsField | inputField
+		toolsField
 	)
 
 	view := openAIRequestView{body: body, InstructionsEmpty: true}
@@ -1415,8 +1443,13 @@ func newOpenAIRequestView(body []byte) openAIRequestView {
 			}
 		case "prompt_cache_key":
 			if seen&promptCacheKeyField == 0 {
+				view.HasPromptCacheKey = true
 				view.PromptCacheKey = field(value)
 				seen |= promptCacheKeyField
+			}
+		case "client_metadata":
+			if !view.ClientMetadata.Exists() {
+				view.ClientMetadata = value
 			}
 		case "previous_response_id":
 			if seen&previousResponseIDField == 0 {
@@ -1522,9 +1555,20 @@ func newOpenAIRequestView(body []byte) openAIRequestView {
 			if seen&inputField == 0 {
 				view.Input = value
 				seen |= inputField
+			} else {
+				view.duplicateInputOrTools = true
 			}
+		case "tools":
+			if seen&toolsField == 0 {
+				view.Tools = value
+				seen |= toolsField
+			} else {
+				view.duplicateInputOrTools = true
+			}
+		case "messages", "prompt", "commands":
+			view.hasLegacyFields = true
 		}
-		return seen != allRequestViewFields
+		return true
 	})
 	return view
 }
@@ -2157,6 +2201,9 @@ func normalizeOpenAIResponsesWebSocketCompatibilityBodyWithConfig(cfg *config.Co
 type openAIResponsesCompatibilityOptions struct {
 	Config        *config.Config
 	ResponsesLite bool
+	// The unchanged, validated HTTP body has already passed Forward's
+	// shared input/tool checks and the OAuth passthrough normalization.
+	preparedHTTP bool
 	// Compact marks the /responses/compact wire shape, which is left as-is
 	// by request-shape compatibility rewrites such as web_search history.
 	Compact bool
@@ -2177,10 +2224,12 @@ func normalizeOpenAIResponsesCompatibilityBodyWithOptions(body []byte, account *
 	normalized := body
 	changed := false
 	if account.IsOpenAIOAuthLike() {
-		var err error
-		normalized, changed, err = normalizeOpenAIResponsesLegacyIngressWithConfig(opts.Config, body)
-		if err != nil {
-			return body, false, err
+		if !opts.preparedHTTP {
+			var err error
+			normalized, changed, err = normalizeOpenAIResponsesLegacyIngressWithConfig(opts.Config, body)
+			if err != nil {
+				return body, false, err
+			}
 		}
 		if !opts.WebSocket {
 			if next, idsChanged, err := normalizeCodexAdditionalToolsIDsBody(normalized); err != nil {
@@ -2188,8 +2237,12 @@ func normalizeOpenAIResponsesCompatibilityBodyWithOptions(body []byte, account *
 			} else if idsChanged {
 				normalized = next
 				changed = true
+				opts.preparedHTTP = false
 			}
 		}
+	}
+	if opts.preparedHTTP {
+		return finishOpenAIResponsesCompatibility(body, account, opts)
 	}
 	if next, dropped, err := dropOpenAIPlaceholderTools(normalized); err != nil {
 		return body, false, err
@@ -2244,16 +2297,26 @@ func normalizeOpenAIResponsesCompatibilityBodyWithOptions(body []byte, account *
 			normalized = next
 			changed = true
 		}
-		if !opts.Compact {
-			webSearchBody, webSearchChanged, err := ensureOpenAIOAuthWebSearchToolForHistoryBody(normalized, responsesLite)
-			if err != nil {
-				return body, false, fmt.Errorf("normalize websocket body: %w", err)
-			}
-			normalized = webSearchBody
-			changed = changed || webSearchChanged
+	}
+	finished, finalChanged, err := finishOpenAIResponsesCompatibility(normalized, account, opts)
+	if err != nil {
+		return body, false, err
+	}
+	return finished, changed || finalChanged, nil
+}
+
+func finishOpenAIResponsesCompatibility(body []byte, account *Account, opts openAIResponsesCompatibilityOptions) ([]byte, bool, error) {
+	normalized := body
+	changed := false
+	if account.IsOpenAIOAuthLike() && !opts.Compact {
+		var err error
+		normalized, changed, err = ensureOpenAIOAuthWebSearchToolForHistoryBody(body, opts.ResponsesLite)
+		if err != nil {
+			return body, false, fmt.Errorf("normalize websocket body: %w", err)
 		}
 	}
-	needsOrphanCleanup := account != nil && account.IsOpenAIOAuthLike() &&
+	needsOrphanCleanup := account.IsOpenAIOAuthLike() &&
+		(!opts.preparedHTTP || changed || bytes.Contains(normalized, []byte("_output")) || JSONMayEscapePlainASCII(normalized)) &&
 		openAIResponsesInputMayNeedOrphanCleanup(normalized)
 	if needsOrphanCleanup || openAIResponsesInputMayNeedTruncation(normalized) {
 		var reqBody map[string]any
@@ -2282,11 +2345,13 @@ func normalizeOpenAIResponsesCompatibilityBodyWithOptions(body []byte, account *
 			changed = true
 		}
 	}
-	if schemaBody, schemaChanged, err := normalizeOpenAIResponseFormatSchemasBody(normalized); err != nil {
-		return body, false, err
-	} else if schemaChanged {
-		normalized = schemaBody
-		changed = true
+	if !opts.preparedHTTP || changed || !account.IsOpenAIOAuthLike() {
+		if schemaBody, schemaChanged, err := normalizeOpenAIResponseFormatSchemasBody(normalized); err != nil {
+			return body, false, err
+		} else if schemaChanged {
+			normalized = schemaBody
+			changed = true
+		}
 	}
 	if openAIRequestBodyImageGenerationToolNeedsNormalization(normalized) {
 		var reqBody map[string]any
@@ -2302,7 +2367,7 @@ func normalizeOpenAIResponsesCompatibilityBodyWithOptions(body []byte, account *
 			changed = true
 		}
 	}
-	if account != nil {
+	if !opts.preparedHTTP || changed {
 		if schemaBody, schemaChanged, err := sanitizeOpenAIResponsesToolSchemasForPlatform(normalized, account.Platform); err != nil {
 			return body, false, fmt.Errorf("normalize websocket tool schemas: %w", err)
 		} else if schemaChanged {
@@ -2312,7 +2377,7 @@ func normalizeOpenAIResponsesCompatibilityBodyWithOptions(body []byte, account *
 	}
 	// Keep this last: earlier compatibility passes may filter or rebuild input.
 	// Remote compaction v2 requires one trigger as the final input item.
-	if triggerBody, triggerChanged, err := NormalizeCompactionTriggerInputOrder(normalized); err != nil {
+	if triggerBody, triggerChanged, err := normalizeCompactionTriggerInputOrderValidated(normalized, opts.preparedHTTP && !changed); err != nil {
 		return body, false, fmt.Errorf("normalize websocket compaction trigger order: %w", err)
 	} else if triggerChanged {
 		normalized = triggerBody
@@ -2992,7 +3057,7 @@ func (s *OpenAIGatewayService) evaluateOpenAIFastPolicy(ctx context.Context, acc
 	}
 	settings := openAIFastPolicySettingsFromContext(ctx)
 	if settings == nil {
-		fetched, err := s.settingService.GetOpenAIFastPolicySettings(ctx)
+		fetched, err := s.settingService.openAIRequestPolicy.get(ctx, s.settingService.GetOpenAIFastPolicySettings)
 		if err != nil || fetched == nil {
 			return BetaPolicyActionPass, ""
 		}

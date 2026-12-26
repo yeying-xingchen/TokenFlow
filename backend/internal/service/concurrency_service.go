@@ -228,12 +228,64 @@ const (
 
 // ConcurrencyService 管理账号和用户的并发限制。
 type ConcurrencyService struct {
-	cache ConcurrencyCache
+	cache       ConcurrencyCache
+	slotWaitMu  sync.Mutex
+	slotWaiters map[slotWaitKey]*slotWaitGroup
 
 	accountLoadCacheTTL atomic.Int64
 	accountLoadCacheMu  sync.RWMutex
 	accountLoadCache    map[[sha256.Size]byte]cachedAccountLoadBatch
 	accountLoadGroup    singleflight.Group
+}
+
+type slotWaitKey struct {
+	kind string
+	id   int64
+}
+
+type slotWaitGroup struct {
+	ready chan struct{}
+	refs  int
+}
+
+// WatchSlotReleases is a local hint, never a grant. Each successful Redis
+// release wakes at most one waiter for this exact resource. The small buffer
+// covers releases during a Redis check or heartbeat; timers cover remote
+// workers, expired slots and lost races. No state is kept for idle IDs.
+func (s *ConcurrencyService) WatchSlotReleases(kind string, id int64) (<-chan struct{}, func()) {
+	key := slotWaitKey{kind, id}
+	s.slotWaitMu.Lock()
+	if s.slotWaiters == nil {
+		s.slotWaiters = make(map[slotWaitKey]*slotWaitGroup)
+	}
+	group := s.slotWaiters[key]
+	if group == nil {
+		group = &slotWaitGroup{ready: make(chan struct{}, defaultExtraWaitSlots)}
+		s.slotWaiters[key] = group
+	}
+	group.refs++
+	s.slotWaitMu.Unlock()
+	return group.ready, sync.OnceFunc(func() {
+		s.slotWaitMu.Lock()
+		group.refs--
+		if group.refs == 0 {
+			delete(s.slotWaiters, key)
+		}
+		s.slotWaitMu.Unlock()
+	})
+}
+
+func (s *ConcurrencyService) signalSlotRelease(kind string, id int64) {
+	s.slotWaitMu.Lock()
+	defer s.slotWaitMu.Unlock()
+	group := s.slotWaiters[slotWaitKey{kind, id}]
+	if group == nil || len(group.ready) >= group.refs {
+		return
+	}
+	select {
+	case group.ready <- struct{}{}:
+	default:
+	}
 }
 
 type cachedAccountLoadBatch struct {
@@ -363,7 +415,9 @@ func (s *ConcurrencyService) AcquireAccountSlot(ctx context.Context, accountID i
 				defer cancel()
 				if err := s.cache.ReleaseAccountSlot(bgCtx, accountID, requestID); err != nil {
 					logger.LegacyPrintf("service.concurrency", "Warning: failed to release account slot for %d (req=%s): %v", accountID, requestID, err)
+					return
 				}
+				s.signalSlotRelease("account", accountID)
 			},
 		}, nil
 	}
@@ -402,7 +456,9 @@ func (s *ConcurrencyService) AcquireUserSlot(ctx context.Context, userID int64, 
 				defer cancel()
 				if err := s.cache.ReleaseUserSlot(bgCtx, userID, requestID); err != nil {
 					logger.LegacyPrintf("service.concurrency", "Warning: failed to release user slot for %d (req=%s): %v", userID, requestID, err)
+					return
 				}
+				s.signalSlotRelease("user", userID)
 			},
 		}, nil
 	}

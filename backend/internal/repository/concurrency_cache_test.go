@@ -86,6 +86,93 @@ func (h *slotRoundTripHook) ProcessPipelineHook(next redis.ProcessPipelineHook) 
 	}
 }
 
+func TestConcurrencyAdmissionRoundTrips(t *testing.T) {
+	cache, now := newTestConcurrencyCache(t)
+	ctx := context.Background()
+	hook := &slotRoundTripHook{}
+	cache.rdb.AddHook(hook)
+	for _, tc := range []struct {
+		name, index string
+		ttl         int
+		admit       func(int64) (bool, error)
+	}{
+		{"account", accountActiveIndexKey, 300, func(id int64) (bool, error) { return cache.AcquireAccountSlot(ctx, id, 1, "held") }},
+		{"user", userActiveIndexKey, 300, func(id int64) (bool, error) { return cache.AcquireUserSlot(ctx, id, 1, "held") }},
+		{"account_queue", accountActiveIndexKey, 30, func(id int64) (bool, error) { return cache.IncrementAccountWaitCount(ctx, id, 1) }},
+		{"user_queue", userActiveIndexKey, 30, func(id int64) (bool, error) { return cache.IncrementWaitCount(ctx, id, 1) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ok, err := tc.admit(100)
+			require.NoError(t, err)
+			require.True(t, ok)
+			hook.calls = nil
+			ok, err = tc.admit(200)
+			require.NoError(t, err)
+			require.True(t, ok)
+			require.Equal(t, [][]string{{"evalsha"}}, hook.calls)
+			require.Equal(t, float64(now+int64(tc.ttl)), cache.rdb.ZScore(ctx, tc.index, "200").Val())
+		})
+	}
+}
+
+type slotCrossSlotError struct{}
+
+func (slotCrossSlotError) Error() string {
+	return "CROSSSLOT Keys in request don't hash to the same slot"
+}
+func (slotCrossSlotError) RedisError() {}
+
+type rejectCombinedAdmissionHook struct {
+	slotRoundTripHook
+	rejections int
+}
+
+func (h *rejectCombinedAdmissionHook) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
+	return func(ctx context.Context, cmd redis.Cmder) error {
+		if cmd.Name() == "evalsha" || cmd.Name() == "eval" {
+			for _, arg := range cmd.Args() {
+				if arg == userActiveIndexKey {
+					h.rejections++
+					cmd.SetErr(slotCrossSlotError{})
+					return cmd.Err()
+				}
+			}
+		}
+		return next(ctx, cmd)
+	}
+}
+
+func TestConcurrencyAdmissionIndexFallback(t *testing.T) {
+	ctx := context.Background()
+	t.Run("cluster", func(t *testing.T) {
+		cache, now := newTestConcurrencyCache(t)
+		hook := &rejectCombinedAdmissionHook{}
+		cache.rdb.AddHook(hook)
+		for i := 1; i <= 2; i++ {
+			ok, err := cache.IncrementWaitCount(ctx, 7, 2)
+			require.NoError(t, err)
+			require.True(t, ok)
+			require.Equal(t, strconv.Itoa(i), cache.rdb.Get(ctx, waitQueueKey(7)).Val())
+			require.Equal(t, float64(now+30), cache.rdb.ZScore(ctx, userActiveIndexKey, "7").Val())
+		}
+		require.Equal(t, 1, hook.rejections, "remember split mode after CROSSSLOT")
+	})
+	t.Run("damaged_secondary_index", func(t *testing.T) {
+		cache, _ := newTestConcurrencyCache(t)
+		require.NoError(t, cache.rdb.Set(ctx, accountActiveIndexKey, "wrong-type", 0).Err())
+		ok, err := cache.IncrementAccountWaitCount(ctx, 7, 2)
+		require.NoError(t, err)
+		require.True(t, ok)
+		require.Equal(t, "1", cache.rdb.Get(ctx, accountWaitKey(7)).Val())
+		ok, err = cache.AcquireAccountSlot(ctx, 7, 1, "first")
+		require.NoError(t, err)
+		require.True(t, ok)
+		ok, err = cache.AcquireAccountSlot(ctx, 7, 1, "second")
+		require.NoError(t, err)
+		require.False(t, ok)
+	})
+}
+
 func TestConcurrencyCacheReleaseRoundTrips(t *testing.T) {
 	cache, _ := newTestConcurrencyCache(t)
 	ctx := context.Background()

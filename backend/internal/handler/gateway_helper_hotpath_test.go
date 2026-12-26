@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	middleware2 "github.com/Wei-Shaw/sub2api/internal/server/middleware"
@@ -275,6 +276,62 @@ func TestWaitForSlotWithPingTimeout_AccountAndUserAcquire(t *testing.T) {
 		require.GreaterOrEqual(t, cache.userAcquireCalls, 2)
 		require.GreaterOrEqual(t, cache.userReleaseCalls, 1)
 	})
+}
+
+func TestQueuedSlotResumesOnReleaseBeforeBackoff(t *testing.T) {
+	for _, kind := range []string{"account", "user", "ws"} {
+		t.Run(kind, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				cache := &helperConcurrencyCacheStub{waitAllowed: true, userSeq: []bool{true}, accountSeq: []bool{true}}
+				svc := service.NewConcurrencyService(cache)
+				h := NewConcurrencyHelper(svc, SSEPingFormatComment, 5*time.Millisecond)
+				c, _ := newHelperTestContext(http.MethodPost, "/v1/responses")
+				ctx := c.Request.Context()
+				acquire := svc.AcquireUserSlot
+				if kind == "account" {
+					acquire = svc.AcquireAccountSlot
+				}
+				held, err := acquire(ctx, 7, 1)
+				require.NoError(t, err)
+				require.True(t, held.Acquired)
+				var release func()
+				var waitErr error
+				var started bool
+				go func() {
+					switch kind {
+					case "ws":
+						release, waitErr = h.AcquireUserSlotForAPIKeyWithWait(ctx, 7, 1, 42, time.Second)
+					case "user":
+						release, waitErr = h.AcquireUserSlotWithWait(c, 7, 1, true, &started)
+					case "account":
+						release, waitErr = h.AcquireAccountSlotWithWaitTimeout(c, 7, 1, time.Second, true, &started)
+					}
+				}()
+				synctest.Wait()
+				time.Sleep(10 * time.Millisecond)
+				synctest.Wait()
+				require.Nil(t, release)
+				require.Equal(t, kind != "ws", started)
+				// Notification is not a grant. A remote winner can still make
+				// the first Redis recheck fail; the next release wakes us again.
+				held.ReleaseFunc()
+				synctest.Wait()
+				require.Nil(t, release)
+				cache.userSeq, cache.accountSeq = []bool{true, true}, []bool{true, true}
+				next, err := acquire(ctx, 7, 1)
+				require.NoError(t, err)
+				releasedAt := time.Now()
+				next.ReleaseFunc()
+				synctest.Wait()
+				require.NoError(t, waitErr)
+				require.NotNil(t, release, "must not wait for the 100ms poll")
+				require.Zero(t, time.Since(releasedAt))
+				release()
+				require.Equal(t, cache.waitIncrementCalls, cache.waitDecrementCalls)
+				require.Equal(t, cache.apiKeyTrackCalls, cache.apiKeyReleaseCalls)
+			})
+		})
+	}
 }
 
 func TestAcquireUserSlotWithWait_ImmediateAcquireSkipsWaitQueue(t *testing.T) {

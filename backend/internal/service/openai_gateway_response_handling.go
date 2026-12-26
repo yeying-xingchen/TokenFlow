@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -30,6 +31,8 @@ import (
 // async SSE reader goroutine panics. It is a plain error: it must not book an
 // upstream account failure or fail over to another account.
 var errOpenAISSEPanic = errors.New("openai SSE reader panicked")
+
+var openAIStreamWriterPool = sync.Pool{New: func() any { return bufio.NewWriterSize(nil, 4096) }}
 
 // openaiStreamingResult streaming response result
 type openaiStreamingResult struct {
@@ -128,7 +131,13 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 	ttftMode := s.openAITTFTMode(ctx)
 	firstOutputProgressObserved := false
 	firstVisibleOutputSeen := false
-	bufferedWriter := bufio.NewWriterSize(w, 4*1024)
+	bufferedWriter := openAIStreamWriterPool.Get().(*bufio.Writer)
+	bufferedWriter.Reset(w)
+	defer func() {
+		// Drop the request and any uncommitted bytes, never flush on failover.
+		bufferedWriter.Reset(nil)
+		openAIStreamWriterPool.Put(bufferedWriter)
+	}()
 	var firstOutputStage *openAIFirstOutputStage
 	if stageFirstOutput {
 		firstOutputStage = newDefaultOpenAIFirstOutputStage()
@@ -176,7 +185,7 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 	if stageFirstOutput {
 		split = openAIFirstOutputDynamicScanLines(&firstOutputScanGuard)
 	}
-	scanner.Split(newBoundedSSESplit(s.cfg, maxLineSize, split))
+	boundedSplit := newBoundedSSESplit(s.cfg, maxLineSize, split)
 	documentScanner := newOpenAISSEJSONDocumentScanner(scanner)
 
 	streamInterval := time.Duration(0)
@@ -593,6 +602,14 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 		}
 		// Extract data from SSE line (supports both "data: " and "data:" formats)
 		if data, ok := extractOpenAISSEDataLine(line); ok {
+			if !keepaliveEventDirect && !sawBareError && !suppressCurrentEvent {
+				if delta, plain := apicompat.ParsePlainResponsesDelta(data); plain {
+					streamOutputAccumulator.ProcessEvent(&delta)
+					responsesSemanticOutputSeen = true
+					writeDataLine(line, queueDrained, !clientOutputStarted, !firstVisibleOutputSeen, firstTokenMs == nil)
+					return
+				}
+			}
 			dataBytes := []byte(data)
 			payloadType, eventType := openAISSELineTypes(data, pendingSSEEventType)
 			if keepaliveEventDirect || forwardsKeepaliveDirect(eventType) {
@@ -767,7 +784,10 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 				}
 				streamDoneItems.Observe(dataBytes)
 			}
-			if responsesStreamEventMayContributeToOutput(eventType) {
+			// Only tool items contribute on output_item.added. Ordinary message
+			// and reasoning shells are frequent before the first visible delta.
+			if responsesStreamEventMayContributeToOutput(eventType) && (eventType != "response.output_item.added" ||
+				strings.Contains(data, "function_call") || strings.Contains(data, "custom_tool_call") || strings.Contains(data, `\u`)) {
 				var streamEvent apicompat.ResponsesStreamEvent
 				if err := json.Unmarshal(dataBytes, &streamEvent); err == nil {
 					streamOutputAccumulator.ProcessEvent(&streamEvent)
@@ -963,6 +983,7 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 	// 无超时/无 keepalive 的常见路径走同步扫描，减少 goroutine 与 channel 开销。
 	if streamInterval <= 0 && keepaliveInterval <= 0 && firstOutputTimeout <= 0 {
 		defer putSSEScannerBuf64K(scanBuf)
+		scanner.Split(boundedSplit)
 		for documentScanner.Scan() {
 			processSSELine(documentScanner.Text(), true)
 			if streamEarlyErr != nil {
@@ -981,10 +1002,12 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 		return finalizeStream()
 	}
 
+	scanner.Split(documentScanner.trackBufferedBoundary(boundedSplit))
 	type scanEvent struct {
 		line     string
 		err      error
 		needsAck bool
+		boundary bool
 	}
 	// The single reader waits for the previous guarded line before scanning
 	// again. One buffered acknowledgement slot suffices for the whole stream.
@@ -1041,7 +1064,8 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 		}()
 		for documentScanner.Scan() {
 			atomic.StoreInt64(&lastReadAt, time.Now().UnixNano())
-			if !sendEvent(scanEvent{line: documentScanner.Text()}) {
+			line := documentScanner.Text()
+			if !sendEvent(scanEvent{line: line, boundary: documentScanner.takeBufferedBoundary()}) {
 				return
 			}
 		}
@@ -1071,6 +1095,11 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 			}
 			processSSELine(ev.line, len(events) == 0)
 			markEventProcessed(ev)
+			if ev.boundary && streamEarlyErr == nil {
+				// Ack first: a blocked downstream flush must not stall the reader
+				// once the first-output guard has been disarmed by the data line.
+				processSSELine("", len(events) == 0)
+			}
 			if streamEarlyErr != nil {
 				return resultWithUsage(), streamEarlyErr
 			}

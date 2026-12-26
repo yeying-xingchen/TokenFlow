@@ -1,14 +1,74 @@
 package service
 
 import (
+	"bytes"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 )
+
+func TestJSONEscapeProbeDenseHistory(t *testing.T) {
+	for _, prefix := range []string{`\n`, `\"`, `\\`, `\t`, `\ruser`} {
+		for _, n := range []int{0, 1, 2, 3, 256, 257, 65536, 65537} {
+			raw := strings.Repeat(prefix, 256) + strings.Repeat(`\`, n) + `u0061` + strings.Repeat(`\n`, 250)
+			require.Equal(t, n%2 != 0, JSONMayEscapePlainASCII([]byte(raw)), "prefix %q run length %d", prefix, n)
+		}
+	}
+	for _, tail := range []string{`\`, `\u`, `\u00`, `\u00zz`, `\u005F`} {
+		require.True(t, JSONMayEscapePlainASCII([]byte(strings.Repeat(`\n`, 1024)+tail)), tail)
+	}
+}
+
+func TestOpenAIPreparedHTTPMatchesFullCompatibility(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	history := strings.Repeat(`line\n`, 512)
+	for _, kind := range []string{AccountTypeAPIKey, AccountTypeOAuth} {
+		for _, tc := range []struct{ name, input, fields string }{
+			{"text", `{"role":"user","content":"hi"}`, `,"tools":[{"type":"function","name":"lookup"}]`},
+			{"legacy", `{"role":"user","content":"hi"}`, `,"messa\u0067es":[],"tools":[null]`},
+			{"schema", `{"role":"user","content":"hi"}`, `,"tools":[{"type":"function","name":"f","parameters":{"type":null}}]`},
+			{"embedded", `{"type":"additional_tools","tools":[{"type":"function","name":"f","paramet\u0065rs":{"type":null}}]}`, ""},
+			{"orphan", `{"type":"function_call\u005foutput","call_id":"missing","output":"hi"}`, ""},
+			{"reasoning", `{"type":"reas\u006fning","id":"rs_a"}`, ""},
+			{"compaction", `{"type":"compaction_trigger"},{"role":"user","content":"hello"}`, ""},
+			{"web_search", `{"type":"web_search_call","id":"ws_1"}`, ""},
+			{"custom", `{"type":"message","role":"user","content":"hi"}`, `,"tools":[{"type":"custo\u006d","name":"run"}]`},
+		} {
+			t.Run(kind+"/"+tc.name, func(t *testing.T) {
+				body := []byte(`{"model":"gpt-5.5","instructions":"brief","store":false,"stream":true,"input":[{"role":"user","content":"` + history + `"},` + tc.input + `]` + tc.fields + `}`)
+				original := bytes.Clone(body)
+				forward := func(validated bool) []byte {
+					c, _ := gin.CreateTestContext(httptest.NewRecorder())
+					c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewReader(body))
+					if validated {
+						MarkOpenAIRequestBodyJSONValidated(c)
+					}
+					upstream := &httpUpstreamRecorder{err: http.ErrServerClosed}
+					svc := &OpenAIGatewayService{cfg: &config.Config{}, httpUpstream: upstream}
+					account := &Account{ID: 1, Platform: PlatformOpenAI, Type: kind, Status: StatusActive,
+						Credentials: map[string]any{"api_key": "sk-test", "access_token": "test"},
+						Extra:       map[string]any{"openai_responses_supported": true, "openai_passthrough": true}}
+					_, err := svc.Forward(c.Request.Context(), c, account, body)
+					require.Error(t, err)
+					require.True(t, gjson.ValidBytes(upstream.lastBody), "request did not reach upstream: %v", err)
+					require.Equal(t, original, body)
+					return upstream.lastBody
+				}
+				want, got := forward(false), forward(true)
+				require.JSONEq(t, string(want), string(got))
+				if tc.name == "text" {
+					require.Equal(t, want, got)
+				}
+			})
+		}
+	}
+}
 
 func TestOpenAIRequestBodyMayContainEmptyBase64DataURI(t *testing.T) {
 	largeB64 := strings.Repeat("AAAA", 16*1024)

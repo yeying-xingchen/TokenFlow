@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"sync/atomic"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -58,6 +59,19 @@ const (
 	// 一次性迁移 marker：活跃索引机制上线前遗留的等待计数键无法被索引发现，
 	// 且有流量时 TTL 会被不断刷新，必须清扫一次。marker 存在即代表已完成。
 	legacyWaitSweepMarkerKey = "concurrency:startup:legacy_wait_sweep:v1"
+
+	// Return the Redis timestamp only if the secondary index still needs a
+	// separate best-effort write. An index error must not undo admission or
+	// trigger a replay of the non-idempotent queue increment.
+	markAdmissionActive = `
+		local function admitted(now)
+			if ARGV[4] ~= '' then
+				local result = redis.pcall('ZADD', KEYS[#KEYS], now + tonumber(ARGV[2]), ARGV[4])
+				if type(result) == 'number' then return {1, 0} end
+			end
+			return {1, now}
+		end
+	`
 )
 
 var (
@@ -67,8 +81,8 @@ var (
 	// ARGV[1] = maxConcurrency
 	// ARGV[2] = TTL（秒）
 	// ARGV[3] = requestID
-	// 返回 {是否成功, Redis 当前秒}，Go 侧复用同一时间源写活跃索引，省去额外 TIME 往返。
-	acquireScript = redis.NewScript(`
+	// KEYS[3] / ARGV[4] = 可选活跃索引键 / 成员。未获槽位不更新索引。
+	acquireScript = redis.NewScript(markAdmissionActive + `
 		-- Redis 3.2-4.x compat: opt into effects replication so redis.call('TIME')
 		-- replicates correctly. No-op on Redis 5.0+ (effects replication is default).
 		redis.replicate_commands()
@@ -92,7 +106,7 @@ var (
 		if count < maxConcurrency or redis.call('ZSCORE', key, requestID) ~= false then
 			redis.call('ZADD', key, now, requestID)
 			redis.call('EXPIRE', key, ttl)
-			return {1, now}
+			return admitted(now)
 		end
 
 		return {0, now}
@@ -241,8 +255,8 @@ var (
 	// KEYS[1] = wait queue key
 	// ARGV[1] = maxWait
 	// ARGV[2] = TTL in seconds
-	// 返回 {是否成功, Redis 当前秒}，供 Go 侧免额外 TIME 往返写活跃索引。
-	incrementWaitScript = redis.NewScript(`
+	// KEYS[2] / ARGV[4] = 可选活跃索引键 / 成员。用户、账号共用该脚本。
+	incrementWaitScript = redis.NewScript(markAdmissionActive + `
 		-- Redis 3.2-4.x compat: opt into effects replication so redis.call('TIME')
 		-- replicates correctly. No-op on Redis 5.0+ (effects replication is default).
 		redis.replicate_commands()
@@ -263,33 +277,7 @@ var (
 		-- Refresh TTL so long-running traffic doesn't expire active queue counters.
 		redis.call('EXPIRE', KEYS[1], ARGV[2])
 
-		return {1, now}
-	`)
-
-	// incrementAccountWaitScript - account-level wait queue count (refresh TTL on each increment)
-	// 返回值同 incrementWaitScript：{是否成功, Redis 当前秒}。
-	incrementAccountWaitScript = redis.NewScript(`
-		-- Redis 3.2-4.x compat: opt into effects replication so redis.call('TIME')
-		-- replicates correctly. No-op on Redis 5.0+ (effects replication is default).
-		redis.replicate_commands()
-		local current = redis.call('GET', KEYS[1])
-		if current == false then
-			current = 0
-		else
-			current = tonumber(current)
-		end
-		local now = tonumber(redis.call('TIME')[1])
-
-		if current >= tonumber(ARGV[1]) then
-			return {0, now}
-		end
-
-		redis.call('INCR', KEYS[1])
-
-		-- Refresh TTL so long-running traffic doesn't expire active queue counters.
-		redis.call('EXPIRE', KEYS[1], ARGV[2])
-
-		return {1, now}
+		return admitted(now)
 	`)
 
 	// decrementWaitScript - same as before
@@ -358,6 +346,7 @@ type concurrencyCache struct {
 	rdb                 *redis.Client
 	slotTTLSeconds      int // 槽位过期时间（秒）
 	waitQueueTTLSeconds int // 等待队列过期时间（秒）
+	separateActiveIndex atomic.Bool
 }
 
 // NewConcurrencyCache 创建并发控制缓存
@@ -615,20 +604,33 @@ func parseScriptInt64Pair(raw any) (int64, int64, error) {
 	return first, second, nil
 }
 
-// Account slot operations
-
-func (c *concurrencyCache) AcquireAccountSlot(ctx context.Context, accountID int64, maxConcurrency int, requestID string) (bool, error) {
-	key := accountSlotKey(accountID)
-	// 时间戳在 Lua 脚本内使用 Redis TIME 命令获取，确保多实例时钟一致
-	result, now, err := runScriptInt64Pair(ctx, c.rdb, acquireScript, []string{key, liveAccountSlotKey(accountID)}, maxConcurrency, c.slotTTLSeconds, requestID)
+// Use one network round trip for admission and indexing. CROSSSLOT is a
+// pre-execution rejection: retry only that case with the original key list,
+// then retain the split path for this Redis client. Never replay on I/O errors.
+func (c *concurrencyCache) admit(ctx context.Context, script *redis.Script, keys []string, index string, id int64, limit, ttl int, requestID string) (bool, error) {
+	var member string
+	if id > 0 && !c.separateActiveIndex.Load() {
+		member = strconv.FormatInt(id, 10)
+		keys = append(keys, index)
+	}
+	result, now, err := runScriptInt64Pair(ctx, c.rdb, script, keys, limit, ttl, requestID, member)
+	if err != nil && member != "" && redis.HasErrorPrefix(err, "CROSSSLOT") {
+		c.separateActiveIndex.Store(true)
+		result, now, err = runScriptInt64Pair(ctx, c.rdb, script, keys[:len(keys)-1], limit, ttl, requestID, "")
+	}
 	if err != nil {
 		return false, err
 	}
-	if result == 1 {
-		// 成功占槽后标记活跃账号，后台清理即可从索引定位候选账号。
-		c.touchActiveIndexAt(ctx, accountActiveIndexKey, accountID, now+int64(c.slotTTLSeconds))
+	if result == 1 && now > 0 {
+		c.touchActiveIndexAt(ctx, index, id, now+int64(ttl))
 	}
 	return result == 1, nil
+}
+
+// Account slot operations
+
+func (c *concurrencyCache) AcquireAccountSlot(ctx context.Context, accountID int64, maxConcurrency int, requestID string) (bool, error) {
+	return c.admit(ctx, acquireScript, []string{accountSlotKey(accountID), liveAccountSlotKey(accountID)}, accountActiveIndexKey, accountID, maxConcurrency, c.slotTTLSeconds, requestID)
 }
 
 func (c *concurrencyCache) ReleaseAccountSlot(ctx context.Context, accountID int64, requestID string) error {
@@ -708,17 +710,7 @@ func (c *concurrencyCache) getConcurrencyBatch(ctx context.Context, ids []int64,
 // User slot operations
 
 func (c *concurrencyCache) AcquireUserSlot(ctx context.Context, userID int64, maxConcurrency int, requestID string) (bool, error) {
-	key := userSlotKey(userID)
-	// 时间戳在 Lua 脚本内使用 Redis TIME 命令获取，确保多实例时钟一致
-	result, now, err := runScriptInt64Pair(ctx, c.rdb, acquireScript, []string{key, liveUserSlotKey(userID)}, maxConcurrency, c.slotTTLSeconds, requestID)
-	if err != nil {
-		return false, err
-	}
-	if result == 1 {
-		// 成功占槽后标记活跃用户，避免启动清理依赖全量 SCAN。
-		c.touchActiveIndexAt(ctx, userActiveIndexKey, userID, now+int64(c.slotTTLSeconds))
-	}
-	return result == 1, nil
+	return c.admit(ctx, acquireScript, []string{userSlotKey(userID), liveUserSlotKey(userID)}, userActiveIndexKey, userID, maxConcurrency, c.slotTTLSeconds, requestID)
 }
 
 func (c *concurrencyCache) ReleaseUserSlot(ctx context.Context, userID int64, requestID string) error {
@@ -846,16 +838,7 @@ func (c *concurrencyCache) GetAPIKeyConcurrencyBatch(ctx context.Context, apiKey
 // Wait queue operations
 
 func (c *concurrencyCache) IncrementWaitCount(ctx context.Context, userID int64, maxWait int) (bool, error) {
-	key := waitQueueKey(userID)
-	result, now, err := runScriptInt64Pair(ctx, c.rdb, incrementWaitScript, []string{key}, maxWait, c.waitQueueTTLSeconds)
-	if err != nil {
-		return false, err
-	}
-	if result == 1 {
-		// 等待队列也会让用户保持“活跃”，否则槽位为 0 时后台任务可能漏看等待计数。
-		c.touchActiveIndexAt(ctx, userActiveIndexKey, userID, now+int64(c.waitQueueTTLSeconds))
-	}
-	return result == 1, nil
+	return c.admit(ctx, incrementWaitScript, []string{waitQueueKey(userID)}, userActiveIndexKey, userID, maxWait, c.waitQueueTTLSeconds, "")
 }
 
 func (c *concurrencyCache) DecrementWaitCount(ctx context.Context, userID int64) error {
@@ -871,16 +854,7 @@ func (c *concurrencyCache) DecrementWaitCount(ctx context.Context, userID int64)
 // Account wait queue operations
 
 func (c *concurrencyCache) IncrementAccountWaitCount(ctx context.Context, accountID int64, maxWait int) (bool, error) {
-	key := accountWaitKey(accountID)
-	result, now, err := runScriptInt64Pair(ctx, c.rdb, incrementAccountWaitScript, []string{key}, maxWait, c.waitQueueTTLSeconds)
-	if err != nil {
-		return false, err
-	}
-	if result == 1 {
-		// 账号级等待队列同样写入账号活跃索引，供负载查询和清理任务使用。
-		c.touchActiveIndexAt(ctx, accountActiveIndexKey, accountID, now+int64(c.waitQueueTTLSeconds))
-	}
-	return result == 1, nil
+	return c.admit(ctx, incrementWaitScript, []string{accountWaitKey(accountID)}, accountActiveIndexKey, accountID, maxWait, c.waitQueueTTLSeconds, "")
 }
 
 func (c *concurrencyCache) DecrementAccountWaitCount(ctx context.Context, accountID int64) error {

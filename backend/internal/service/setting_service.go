@@ -140,6 +140,8 @@ type SettingService struct {
 	claudeCodeVersionSF         singleflight.Group
 	codexRestrictionPolicyCache atomic.Value // *cachedCodexRestrictionPolicy
 	codexRestrictionPolicySF    singleflight.Group
+	openAIRequestPolicy         gatewayPolicyCache[OpenAIFastPolicySettings]
+	anthropicRequestPolicy      gatewayPolicyCache[BetaPolicySettings]
 
 	cyberSessionBlockRuntimeMu    sync.Mutex
 	cyberSessionBlockRuntimeCache atomic.Value // *cachedCyberSessionBlockRuntime

@@ -995,28 +995,33 @@ func (s *OpenAIGatewayService) handleChatStreamingResponse(
 	}
 
 	processDataLine := func(payload string) bool {
-		payload = string(restoreCodexToolNamesFromContext(c, []byte(payload)))
 		if firstChunk {
 			firstChunk = false
 			ms := int(time.Since(startTime).Milliseconds())
 			firstTokenMs = &ms
 		}
-		if countSearch {
-			searchCount += countGrokNativeSearchCallsInSSEDataDedup([]byte(payload), streamSearchSeen)
-			searchCount = grokSearchCountWithTerminalUsage(searchCount, []byte(payload))
+		event, plain := apicompat.ParsePlainResponsesDelta(payload)
+		if !plain {
+			payload = string(restoreCodexToolNamesFromContext(c, []byte(payload)))
+			if countSearch {
+				searchCount += countGrokNativeSearchCallsInSSEDataDedup([]byte(payload), streamSearchSeen)
+				searchCount = grokSearchCountWithTerminalUsage(searchCount, []byte(payload))
+			}
+			var decoded apicompat.ResponsesStreamEvent
+			if err := json.Unmarshal([]byte(payload), &decoded); err != nil {
+				logger.L().Warn("openai chat_completions stream: failed to parse event",
+					zap.Error(err),
+					zap.String("request_id", requestID),
+				)
+				return false
+			}
+			event = decoded
+			observer.ObserveOpenAI([]byte(payload), event.Type)
+			s.parseSSEUsageBytesWithType([]byte(payload), event.Type, &usage)
 		}
-
-		var event apicompat.ResponsesStreamEvent
-		if err := json.Unmarshal([]byte(payload), &event); err != nil {
-			logger.L().Warn("openai chat_completions stream: failed to parse event",
-				zap.Error(err),
-				zap.String("request_id", requestID),
-			)
-			return false
+		if !clientOutputStarted {
+			refusalDetector.ObservePayload(streamEventBytes(payload))
 		}
-		observer.ObserveOpenAI([]byte(payload), event.Type)
-		refusalDetector.ObservePayload([]byte(payload))
-		s.parseSSEUsageBytesWithType([]byte(payload), event.Type, &usage)
 
 		isTerminalEvent := isOpenAICompatResponsesTerminalEvent(event.Type)
 		if isTerminalEvent {
@@ -1159,7 +1164,7 @@ func (s *OpenAIGatewayService) handleChatStreamingResponse(
 						break
 					}
 				}
-				if _, err := fmt.Fprint(c.Writer, sse); err != nil {
+				if _, err := c.Writer.WriteString(sse); err != nil {
 					clientDisconnected = true
 					logger.L().Info("openai chat_completions stream: client disconnected, continuing to drain upstream for billing",
 						zap.String("request_id", requestID),

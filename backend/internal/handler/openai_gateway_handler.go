@@ -1934,16 +1934,15 @@ func (h *OpenAIGatewayHandler) Messages(c *gin.Context) {
 }
 
 func resolveOpenAIMessagesMetadataSession(c *gin.Context, sessionHash, promptCacheKey, reqModel string, body []byte) (string, string) {
-	// Anthropic metadata.user_id 只作为账号粘性信号。上游 GPT/Codex 缓存键
-	// 交给 ForwardAsAnthropic 从 cache_control 或完整消息 digest 派生，避免
-	// 固定 metadata key 压住后续 turn 的缓存滚动。
+	// 已解析的 metadata 会话由 GenerateSessionHash 处理。这里只补充本地路由
+	// 信号，不覆盖 ForwardAsAnthropic 的上游缓存策略。
 	//
 	// Claude Code 的 X-Claude-Code-Session-Id 是比 body content fallback 更稳定的
 	// 会话边界，但它只用于本地账号粘性；不要把它提升为 prompt_cache_key 或上游
 	// session_id，否则会改变现有 Messages→Codex 缓存滚动语义。
 	if promptCacheKey == "" {
 		if claudeSessionID := service.ClaudeCodeSessionIDFromHeader(c); claudeSessionID != "" {
-			return service.DeriveSessionHashFromSeed(claudeSessionID), promptCacheKey
+			return service.DeriveRequestSessionHash(c, claudeSessionID), promptCacheKey
 		}
 	}
 	if sessionHash != "" {
@@ -1951,7 +1950,7 @@ func resolveOpenAIMessagesMetadataSession(c *gin.Context, sessionHash, promptCac
 	}
 	if userID := strings.TrimSpace(gjson.GetBytes(body, "metadata.user_id").String()); userID != "" {
 		seed := reqModel + "-" + userID
-		sessionHash = service.DeriveSessionHashFromSeed(seed)
+		sessionHash = service.DeriveRequestSessionHash(c, seed)
 	}
 	return sessionHash, promptCacheKey
 }

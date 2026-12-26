@@ -326,7 +326,16 @@ func doUpstreamRequest(client *http.Client, req *http.Request, drainTimeouts ...
 		drainTimeout = drainTimeouts[0]
 	}
 	ctx, cancel := pkghttputil.NewUpstreamAttemptContext(req.Context(), drainTimeout)
-	resp, err := servertiming.Do(client, req.WithContext(ctx))
+	attempt := req.WithContext(ctx)
+	// net/http otherwise adds gzip automatically. A buffering compressor on
+	// the upstream or a relay can hold small deltas until the next block or
+	// EOF. Only change automatic negotiation on explicit SSE requests; keep
+	// caller headers untouched for retries and preserve upload compression.
+	if strings.EqualFold(strings.TrimSpace(req.Header.Get("Accept")), "text/event-stream") && req.Header.Get("Accept-Encoding") == "" {
+		attempt.Header = req.Header.Clone()
+		attempt.Header.Set("Accept-Encoding", "identity")
+	}
+	resp, err := servertiming.Do(client, attempt)
 	if err != nil {
 		cancel()
 		return resp, err

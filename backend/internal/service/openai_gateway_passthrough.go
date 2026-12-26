@@ -63,6 +63,11 @@ func adaptOpenAIResponsesClientTools(body []byte) ([]byte, apicompat.ResponsesCl
 }
 
 func needsOpenAIResponsesClientToolAdaptation(body []byte) bool {
+	// All supported spellings contain one of these two substrings. Avoid
+	// recursively decoding every escaped message and tool result on a miss.
+	if !bytes.Contains(body, []byte("custom")) && !bytes.Contains(body, []byte("tool_search")) && !JSONMayEscapePlainASCII(body) {
+		return false
+	}
 	needsAdaptation := false
 	var visit func(gjson.Result) bool
 	visit = func(value gjson.Result) bool {
@@ -81,7 +86,7 @@ func needsOpenAIResponsesClientToolAdaptation(body []byte) bool {
 		}
 		return !needsAdaptation
 	}
-	visit(gjson.ParseBytes(body))
+	visit(parseRawJSONView(body))
 	return needsAdaptation
 }
 
@@ -136,6 +141,15 @@ func (s *OpenAIGatewayService) forwardOpenAIPassthrough(
 	reasoningEffort *string,
 	reqStream bool,
 	startTime time.Time,
+) (*OpenAIForwardResult, error) {
+	return s.forwardOpenAIPassthroughWithView(ctx, c, account, body, canonicalImageIntentBody, reqModel,
+		attemptImageIntentInvalidated, reasoningEffort, reqStream, startTime, nil)
+}
+
+func (s *OpenAIGatewayService) forwardOpenAIPassthroughWithView(
+	ctx context.Context, c *gin.Context, account *Account, body, canonicalImageIntentBody []byte,
+	reqModel string, attemptImageIntentInvalidated bool, reasoningEffort *string, reqStream bool,
+	startTime time.Time, prepared *openAIRequestView,
 ) (*OpenAIForwardResult, error) {
 	requestedModel := reqModel
 	compactModelRewritten := false
@@ -212,6 +226,7 @@ func (s *OpenAIGatewayService) forwardOpenAIPassthrough(
 			Config:        s.cfg,
 			ResponsesLite: responsesLite,
 			Compact:       isOpenAIResponsesCompactPath(c),
+			preparedHTTP:  prepared.matchesBody(body),
 		})
 		if normalizeErr != nil {
 			return nil, fmt.Errorf("normalize passthrough Responses compatibility: %w", normalizeErr)
@@ -231,8 +246,7 @@ func (s *OpenAIGatewayService) forwardOpenAIPassthrough(
 		}
 	}
 
-	if account != nil && account.Platform == PlatformOpenAI && account.Type == AccountTypeAPIKey &&
-		!isOpenAIResponsesCompactPath(c) && needsOpenAIResponsesClientToolAdaptation(body) {
+	if account != nil && account.IsOpenAIApiKey() && !isOpenAIResponsesCompactPath(c) {
 		adaptedBody, mapping, adaptErr := adaptOpenAIResponsesClientTools(body)
 		if adaptErr != nil {
 			return nil, adaptErr
@@ -380,11 +394,18 @@ func (s *OpenAIGatewayService) forwardOpenAIPassthrough(
 		beginUpstreamResponseModelObservation(c)
 		SetOpsUpstreamModel(c, actualModel)
 		upstreamCtx, releaseUpstreamCtx := detachUpstreamContext(ctx)
-		syncOpenAIResponsesInstructionsEcho(c, body)
+		if prepared.matchesBody(body) {
+			syncOpenAIResponsesInstructionsEchoRaw(c, prepared.HasInstructions, prepared.InstructionsRaw)
+		} else {
+			syncOpenAIResponsesInstructionsEcho(c, body)
+		}
 		upstreamReq, buildErr := s.buildUpstreamRequestOpenAIPassthrough(upstreamCtx, c, account, body, token)
 		releaseUpstreamCtx()
 		if buildErr != nil {
 			return nil, buildErr
+		}
+		if reqStream && upstreamReq.Header.Get("Accept") == "" {
+			upstreamReq.Header.Set("Accept", "text/event-stream")
 		}
 
 		upstreamStart := time.Now()
@@ -650,7 +671,8 @@ func (s *OpenAIGatewayService) buildUpstreamRequestOpenAIPassthrough(
 		// experiment. Passthrough may receive it from an older client, so remove
 		// only that token while preserving any independent beta negotiation.
 		stripOpenAILegacyResponsesBeta(req.Header)
-		promptCacheKey := strings.TrimSpace(gjson.GetBytes(body, "prompt_cache_key").String())
+		cacheField := gjson.GetBytes(body, "prompt_cache_key")
+		promptCacheKey := strings.TrimSpace(cacheField.String())
 		req.Host = "chatgpt.com"
 		if err := resolveAndSetOpenAIChatGPTAccountHeaders(ctx, s.accountRepo, req.Header, account); err != nil {
 			return nil, fmt.Errorf("resolve chatgpt account headers: %w", err)
@@ -676,6 +698,12 @@ func (s *OpenAIGatewayService) buildUpstreamRequestOpenAIPassthrough(
 		// 用隔离后的 session 标识符覆盖客户端透传值，防止跨用户会话碰撞。
 		if clientSessionID == "" {
 			clientSessionID = promptCacheKey
+		}
+		// IDE session aliases already pin the local account. Carry the same
+		// identity through the normal tenant/account isolation below, without
+		// adding a field to a passthrough body or replacing a client choice.
+		if clientSessionID == "" && clientConversationID == "" && !cacheField.Exists() && apiKeyID > 0 && c.Request != nil {
+			clientSessionID = sanitizeSessionID(explicitOpenAIHeaderSessionID(c))
 		}
 		if clientConversationID == "" {
 			clientConversationID = promptCacheKey
@@ -1454,6 +1482,9 @@ func openAIStreamItemHasVisibleOutput(item gjson.Result) bool {
 // Structural progress can commit an attempt and disarm first-output failover,
 // but TTFT should start only when the stream carries content a client can use.
 func openAIStreamDataStartsVisibleOutput(data, eventType string) bool {
+	if openAIStreamEventIsMetadata(eventType) {
+		return false
+	}
 	trimmed := strings.TrimSpace(data)
 	if trimmed == "" || trimmed == "[DONE]" || !gjson.Valid(trimmed) {
 		return false
@@ -2582,7 +2613,19 @@ func (s *OpenAIGatewayService) handleStreamingResponsePassthrough(
 		}
 		lineStartsClientOutput := false
 		forceFlushFailedEvent := false
-		if data, ok := extractOpenAISSEDataLine(line); ok {
+		data, isData := extractOpenAISSEDataLine(line)
+		if isData && !sawBareError && !suppressCurrentEvent {
+			if _, plain := apicompat.ParsePlainResponsesDelta(data); plain {
+				lineStartsClientOutput = !clientOutputStarted
+				semanticOutputSeen = true
+				if firstTokenMs == nil {
+					ms := int(time.Since(startTime).Milliseconds())
+					firstTokenMs = &ms
+				}
+				isData = false
+			}
+		}
+		if isData {
 			dataBytes := []byte(data)
 			trimmedData := strings.TrimSpace(data)
 			payloadType, eventType := openAISSELineTypes(data, pendingSSEEventType)

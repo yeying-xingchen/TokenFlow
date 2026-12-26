@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"math/rand/v2"
-	"net/http"
 	"strings"
 	"sync"
 	"time"
@@ -125,7 +124,7 @@ const (
 	maxConcurrencyWait = 30 * time.Second
 	// defaultPingInterval 流式响应等待时发送 ping 的默认间隔
 	defaultPingInterval = 10 * time.Second
-	// initialBackoff 初始退避时间
+	// initialBackoff 跨进程释放或租约过期时的兜底轮询；本进程释放会直接唤醒等待者。
 	initialBackoff = 100 * time.Millisecond
 	// backoffMultiplier 退避时间乘数（指数退避）
 	backoffMultiplier = 1.5
@@ -277,48 +276,11 @@ func (h *ConcurrencyHelper) AcquireUserSlotForAPIKeyWithWait(ctx context.Context
 	}
 	defer h.DecrementWaitCount(ctx, userID)
 
-	releaseFunc, err = h.waitForUserSlot(ctx, userID, maxConcurrency, timeout)
+	releaseFunc, err = h.waitForSlot(ctx, "user", userID, maxConcurrency, timeout, true, nil)
 	if err != nil {
 		return nil, err
 	}
 	return h.withAPIKeySlot(ctx, apiKeyID, releaseFunc), nil
-}
-
-// waitForUserSlot polls for a user slot with the same backoff as
-// waitForSlotWithPingTimeout, without writing anything to the client.
-func (h *ConcurrencyHelper) waitForUserSlot(ctx context.Context, userID int64, maxConcurrency int, timeout time.Duration) (func(), error) {
-	waitCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-
-	backoff := initialBackoff
-	timer := time.NewTimer(backoff)
-	defer timer.Stop()
-
-	for {
-		select {
-		case <-waitCtx.Done():
-			if parentErr := ctx.Err(); parentErr != nil {
-				return nil, parentErr
-			}
-			return nil, &ConcurrencyError{SlotType: "user", IsTimeout: true}
-		case <-timer.C:
-			result, err := h.concurrencyService.AcquireUserSlot(waitCtx, userID, maxConcurrency)
-			if err != nil {
-				if parentErr := ctx.Err(); parentErr != nil {
-					return nil, parentErr
-				}
-				if waitCtx.Err() != nil {
-					return nil, &ConcurrencyError{SlotType: "user", IsTimeout: true}
-				}
-				return nil, err
-			}
-			if result.Acquired {
-				return result.ReleaseFunc, nil
-			}
-			backoff = nextBackoff(backoff)
-			timer.Reset(backoff)
-		}
-	}
 }
 
 // AcquireOpenAIWSIngressLease bounds the whole client WebSocket lifecycle,
@@ -377,7 +339,7 @@ func (h *ConcurrencyHelper) acquireUserSlotWithWaitTimeout(c *gin.Context, userI
 	defer h.DecrementWaitCount(ctx, userID)
 
 	// Need to wait - handle streaming ping if needed
-	releaseFunc, err = h.waitForSlotWithPingTimeout(c, "user", userID, maxConcurrency, timeout, isStream, streamStarted, false)
+	releaseFunc, err = h.waitForSlotWithPingTimeout(c, "user", userID, maxConcurrency, timeout, isStream, streamStarted, true)
 	if err != nil {
 		return nil, err
 	}
@@ -427,53 +389,53 @@ func (h *ConcurrencyHelper) AcquireAccountSlotWithWait(c *gin.Context, accountID
 	}
 
 	// Need to wait - handle streaming ping if needed
-	return h.waitForSlotWithPing(c, "account", accountID, maxConcurrency, isStream, streamStarted)
-}
-
-// waitForSlotWithPing waits for a concurrency slot, sending ping events for streaming requests.
-// streamStarted pointer is updated when streaming begins (for proper error handling by caller).
-func (h *ConcurrencyHelper) waitForSlotWithPing(c *gin.Context, slotType string, id int64, maxConcurrency int, isStream bool, streamStarted *bool) (func(), error) {
-	return h.waitForSlotWithPingTimeout(c, slotType, id, maxConcurrency, maxConcurrencyWait, isStream, streamStarted, false)
+	return h.waitForSlotWithPingTimeout(c, "account", accountID, maxConcurrency, maxConcurrencyWait, isStream, streamStarted, true)
 }
 
 // waitForSlotWithPingTimeout waits for a concurrency slot with a custom timeout.
 func (h *ConcurrencyHelper) waitForSlotWithPingTimeout(c *gin.Context, slotType string, id int64, maxConcurrency int, timeout time.Duration, isStream bool, streamStarted *bool, tryImmediate bool) (func(), error) {
-	ctx, cancel := context.WithTimeout(c.Request.Context(), timeout)
-	defer cancel()
-
-	acquireSlot := func() (*service.AcquireResult, error) {
-		if slotType == "user" {
-			return h.concurrencyService.AcquireUserSlot(ctx, id, maxConcurrency)
-		}
-		return h.concurrencyService.AcquireAccountSlot(ctx, id, maxConcurrency)
-	}
-
-	if tryImmediate {
-		result, err := acquireSlot()
-		if err != nil {
-			return nil, err
-		}
-		if result.Acquired {
-			return result.ReleaseFunc, nil
-		}
-	}
-
-	// Determine if ping is needed (streaming + ping format defined)
 	pingFormat := resolveSSEPingFormat(c, h.pingFormat)
-	needPing := isStream && pingFormat != "" && h.pingInterval > 0
-
-	var flusher http.Flusher
-	if needPing {
-		var ok bool
-		flusher, ok = c.Writer.(http.Flusher)
-		if !ok {
-			return nil, fmt.Errorf("streaming not supported")
+	var ping func() error
+	if isStream && pingFormat != "" && h.pingInterval > 0 {
+		ping = func() error {
+			if !*streamStarted {
+				c.Header("Content-Type", "text/event-stream")
+				c.Header("Cache-Control", "no-cache")
+				c.Header("Connection", "keep-alive")
+				c.Header("X-Accel-Buffering", "no")
+				*streamStarted = true
+			}
+			written, err := fmt.Fprint(c.Writer, string(pingFormat))
+			if err != nil {
+				return err
+			}
+			recordGatewayStreamHeartbeat(c, written)
+			c.Writer.Flush()
+			return nil
 		}
 	}
+	return h.waitForSlot(c.Request.Context(), slotType, id, maxConcurrency, timeout, tryImmediate, ping)
+}
 
-	// Only create ping ticker if ping is needed
+// Subscribe before the post-enqueue recheck: a release while registering the
+// Redis wait count must not cost a full backoff. HTTP and WS share this loop.
+func (h *ConcurrencyHelper) waitForSlot(parent context.Context, slotType string, id int64, maxConcurrency int, timeout time.Duration, tryImmediate bool, ping func() error) (func(), error) {
+	ctx, cancel := context.WithTimeout(parent, timeout)
+	defer cancel()
+	released, unwatch := h.concurrencyService.WatchSlotReleases(slotType, id)
+	defer unwatch()
+	acquire := h.concurrencyService.AcquireAccountSlot
+	if slotType == "user" {
+		acquire = h.concurrencyService.AcquireUserSlot
+	}
+	waitError := func() error {
+		if err := parent.Err(); err != nil {
+			return err
+		}
+		return &ConcurrencyError{SlotType: slotType, IsTimeout: true}
+	}
 	var pingCh <-chan time.Time
-	if needPing {
+	if ping != nil {
 		pingTicker := time.NewTicker(h.pingInterval)
 		defer pingTicker.Stop()
 		pingCh = pingTicker.C
@@ -484,44 +446,35 @@ func (h *ConcurrencyHelper) waitForSlotWithPingTimeout(c *gin.Context, slotType 
 	defer timer.Stop()
 
 	for {
-		select {
-		case <-ctx.Done():
-			if parentErr := c.Request.Context().Err(); parentErr != nil {
-				return nil, parentErr
+		if !tryImmediate {
+			select {
+			case <-ctx.Done():
+				return nil, waitError()
+			case <-pingCh:
+				if err := ping(); err != nil {
+					return nil, err
+				}
+				continue
+			case <-released:
+				// Leave the fallback timer intact if another worker wins.
+			case <-timer.C:
+				backoff = nextBackoff(backoff)
+				timer.Reset(backoff)
 			}
-			return nil, &ConcurrencyError{
-				SlotType:  slotType,
-				IsTimeout: true,
+		}
+		tryImmediate = false
+		if ctx.Err() != nil {
+			return nil, waitError()
+		}
+		result, err := acquire(ctx, id, maxConcurrency)
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil, waitError()
 			}
-
-		case <-pingCh:
-			// Send ping to keep connection alive
-			if !*streamStarted {
-				c.Header("Content-Type", "text/event-stream")
-				c.Header("Cache-Control", "no-cache")
-				c.Header("Connection", "keep-alive")
-				c.Header("X-Accel-Buffering", "no")
-				*streamStarted = true
-			}
-			written, err := fmt.Fprint(c.Writer, string(pingFormat))
-			if err != nil {
-				return nil, err
-			}
-			recordGatewayStreamHeartbeat(c, written)
-			flusher.Flush()
-
-		case <-timer.C:
-			// Try to acquire slot
-			result, err := acquireSlot()
-			if err != nil {
-				return nil, err
-			}
-
-			if result.Acquired {
-				return result.ReleaseFunc, nil
-			}
-			backoff = nextBackoff(backoff)
-			timer.Reset(backoff)
+			return nil, err
+		}
+		if result.Acquired {
+			return result.ReleaseFunc, nil
 		}
 	}
 }

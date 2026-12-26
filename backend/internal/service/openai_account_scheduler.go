@@ -309,6 +309,8 @@ type openAISelectionProbeBudget struct {
 	rechecks  int
 	attempted map[int64]struct{}
 	limited   bool
+	// Shared across pools and the fresh-load pass for this selection only.
+	busyStickyID int64
 }
 
 func newOpenAISelectionProbeBudget() *openAISelectionProbeBudget {
@@ -1210,9 +1212,19 @@ func (s *defaultOpenAIAccountScheduler) tryAcquireOpenAISelectionOrderWithBudget
 		if candidate.account == nil {
 			continue
 		}
+		sticky := req.StickyWeighted && req.StickyAccountID > 0 && candidate.account.ID == req.StickyAccountID && req.SessionHash != ""
 		if candidate.loadKnown && candidate.account.Concurrency > 0 &&
 			candidate.loadInfo.CurrentConcurrency >= candidate.account.Concurrency {
-			continue
+			// Batch load is cached. Give a ranked sticky account one real
+			// slot check before abandoning a warm prefix, but don't cut in
+			// front of an existing queue or repeatedly probe a known miss.
+			if !sticky || budget == nil {
+				continue
+			}
+			if candidate.loadInfo.WaitingCount > 0 || budget.busyStickyID == candidate.account.ID {
+				budget.busyStickyID = candidate.account.ID
+				continue
+			}
 		}
 
 		result, attempted, acquireErr := s.tryAcquireOpenAIAccountSlot(ctx, candidate.account.ID, candidate.account.Concurrency, budget)
@@ -1223,7 +1235,14 @@ func (s *defaultOpenAIAccountScheduler) tryAcquireOpenAISelectionOrderWithBudget
 			return nil, compactBlocked, acquireErr
 		}
 		if result == nil || !result.Acquired {
+			if sticky && budget != nil {
+				budget.busyStickyID = candidate.account.ID
+			}
 			continue
+		}
+		if sticky && budget != nil {
+			// From here on a rejection may be a real eligibility failure.
+			budget.busyStickyID = 0
 		}
 
 		fresh := s.service.resolveFreshSchedulableOpenAIAccount(ctx, candidate.account, req.Platform, req.RequestedModel, false, req.RequiredCapability)
@@ -1256,10 +1275,16 @@ func (s *defaultOpenAIAccountScheduler) tryAcquireOpenAISelectionOrderWithBudget
 				return nil, compactBlocked, acquireErr
 			}
 			if result == nil || !result.Acquired {
+				if sticky && budget != nil {
+					budget.busyStickyID = fresh.ID
+				}
 				continue
 			}
 		}
-		preserveSticky := s.shouldPreserveWeightedSticky(ctx, req, fresh.ID)
+		// Only this request spills over. Never let a transient capacity miss
+		// overwrite the durable binding, including at handler admission.
+		spillover := budget != nil && budget.busyStickyID > 0 && budget.busyStickyID != fresh.ID
+		preserveSticky := spillover || s.shouldPreserveWeightedSticky(ctx, req, fresh.ID)
 		if req.SessionHash != "" && !req.PreserveStickyBinding && !preserveSticky {
 			_ = s.service.bindOpenAIStickySessionDuringSelection(ctx, req.GroupID, req.SessionHash, fresh.ID)
 		}

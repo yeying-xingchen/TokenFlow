@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/apicompat"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/util/responseheaders"
 	"github.com/gin-gonic/gin"
@@ -367,6 +368,7 @@ func (s *OpenAIGatewayService) forwardOpenAIWSV2(
 	usage := &OpenAIUsage{}
 	imageCounter := newOpenAIImageOutputCounter()
 	var firstTokenMs *int
+	firstVisibleTokenSent := false
 	responseID := ""
 	var finalResponse []byte
 	wroteDownstream := false
@@ -463,6 +465,11 @@ func (s *OpenAIGatewayService) forwardOpenAIWSV2(
 		if clientDisconnected || flusher == nil || pendingFlushEvents <= 0 {
 			return
 		}
+		// The preamble has no consumable output. Its triggering token,
+		// terminal or error is already in hand and will flush it immediately.
+		if !force && len(bufferedStreamEvents) != 0 {
+			return
+		}
 		if !force && flushBatchSize > 1 && pendingFlushEvents < flushBatchSize {
 			if flushInterval <= 0 || time.Since(lastFlushAt) < flushInterval {
 				return
@@ -472,6 +479,7 @@ func (s *OpenAIGatewayService) forwardOpenAIWSV2(
 		pendingFlushEvents = 0
 		lastFlushAt = time.Now()
 	}
+	var frameBuf []byte
 	emitStreamMessage := func(message []byte, forceFlush bool) {
 		if clientDisconnected {
 			return
@@ -479,7 +487,13 @@ func (s *OpenAIGatewayService) forwardOpenAIWSV2(
 		if stripped, ok := stripOpenAISafetyReviewDetailsForClient(message); ok {
 			message = stripped
 		}
-		frame := make([]byte, 0, len(message)+8)
+		frame := frameBuf[:0]
+		if cap(frame) < len(message)+8 {
+			frame = make([]byte, 0, max(512, len(message)+8))
+			if cap(frame) <= 4096 {
+				frameBuf = frame
+			}
+		}
 		frame = append(frame, "data: "...)
 		frame = append(frame, message...)
 		frame = append(frame, '\n', '\n')
@@ -501,8 +515,9 @@ func (s *OpenAIGatewayService) forwardOpenAIWSV2(
 		for _, buffered := range bufferedStreamEvents {
 			emitStreamMessage(buffered, false)
 		}
-		bufferedStreamEvents = bufferedStreamEvents[:0]
-		flushStreamWriter(true)
+		// The triggering token, terminal or error follows immediately. Flush
+		// it with the preamble instead of flushing just the preamble first.
+		bufferedStreamEvents = nil
 		flushedBufferedEventCount += flushed
 		if debugEnabled {
 			logOpenAIWSModeDebug(
@@ -531,6 +546,12 @@ readLoop:
 			message = pendingJSONDocuments[0]
 			pendingJSONDocuments = pendingJSONDocuments[1:]
 		} else {
+			// An interval checked only on writes cannot bound latency when
+			// the next upstream read stalls. Batch queued bursts, then flush
+			// before blocking. Interval zero explicitly means batch-only.
+			if pendingFlushEvents > 0 && flushInterval > 0 && !lease.conn.readerLoopPending() {
+				flushStreamWriter(true)
+			}
 			currentReadTimeout := readTimeout
 			if clientDisconnected && !clientDisconnectDrainStartedAt.IsZero() {
 				remaining := readTimeout - time.Since(clientDisconnectDrainStartedAt)
@@ -608,24 +629,28 @@ readLoop:
 			setOpsUpstreamError(c, 0, sanitizeUpstreamErrorMessage(readErr.Error()), "")
 			return nil, fmt.Errorf("openai ws read event: %w", readErr)
 		}
-		if normalized, changed := normalizeCompletedImageGenerationStatus(message); changed {
-			message = normalized
+		delta, plain := apicompat.ParsePlainResponsesDelta(openAIWSPayloadStringView(message))
+		eventType := delta.Type
+		var responseField gjson.Result
+		if !plain {
+			if normalized, changed := normalizeCompletedImageGenerationStatus(message); changed {
+				message = normalized
+			}
+			var eventResponseID string
+			eventType, eventResponseID, responseField = parseOpenAIWSEventEnvelope(message)
+			if eventType == "" {
+				continue
+			}
+			responseModelObserver.ObserveOpenAI(message, eventType)
+			if responseID == "" && eventResponseID != "" {
+				responseID = eventResponseID
+			}
 		}
-
-		eventType, eventResponseID, responseField := parseOpenAIWSEventEnvelope(message)
-		if eventType == "" {
-			continue
-		}
-		responseModelObserver.ObserveOpenAI(message, eventType)
 		eventCount++
 		if firstEventType == "" {
 			firstEventType = eventType
 		}
 		lastEventType = eventType
-
-		if responseID == "" && eventResponseID != "" {
-			responseID = eventResponseID
-		}
 
 		isTokenEvent := isOpenAIWSTokenEvent(eventType)
 		if isTokenEvent {
@@ -635,7 +660,8 @@ readLoop:
 		if isTerminalEvent {
 			terminalEventCount++
 		}
-		if firstTokenMs == nil && isTokenEvent {
+		firstToken := firstTokenMs == nil && isTokenEvent
+		if firstToken {
 			ms := int(time.Since(startTime).Milliseconds())
 			firstTokenMs = &ms
 		}
@@ -653,7 +679,7 @@ readLoop:
 			)
 		}
 
-		if !clientDisconnected {
+		if !plain && !clientDisconnected {
 			if needModelReplace && len(mappedModelBytes) > 0 && openAIWSEventMayContainModel(eventType) && bytes.Contains(message, mappedModelBytes) {
 				message = replaceOpenAIWSMessageModel(message, mappedModel, originalModel)
 			}
@@ -664,10 +690,12 @@ readLoop:
 			}
 			message = restoreCodexToolNamesFromContext(c, message)
 		}
-		if openAIWSMessageShouldParseUsage(eventType, message) {
-			parseOpenAIWSResponseUsageFromCompletedEvent(message, usage)
+		if !plain {
+			if openAIWSMessageShouldParseUsage(eventType, message) {
+				parseOpenAIWSResponseUsageFromCompletedEvent(message, usage)
+			}
+			imageCounter.AddSSEData(message)
 		}
-		imageCounter.AddSSEData(message)
 
 		switch eventType {
 		case "error", "response.failed":
@@ -773,7 +801,12 @@ readLoop:
 				}
 			} else {
 				flushBufferedStreamEvents(eventType)
-				emitStreamMessage(message, isTerminalEvent)
+				// A batch timer is only checked on the next read. Never let a
+				// sparse stream strand the first visible token behind that read,
+				// even if an empty delta already started semantic TTFT.
+				firstVisible := !firstVisibleTokenSent && isTokenEvent && (plain || openAIStreamDataStartsVisibleOutput(openAIWSPayloadStringView(message), eventType))
+				firstVisibleTokenSent = firstVisibleTokenSent || firstVisible
+				emitStreamMessage(message, firstToken || firstVisible || isTerminalEvent)
 			}
 		} else {
 			if responseField.Exists() && responseField.Type == gjson.JSON {

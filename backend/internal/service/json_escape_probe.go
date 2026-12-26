@@ -29,6 +29,23 @@ func JSONMayEscapePlainASCII(body []byte) bool {
 		}
 		if body[next] != 'u' {
 			i = next + 1
+			// Long histories often contain a newline or quoted source code
+			// every few bytes. In dense runs jump to the next possible 'u'
+			// instead of visiting every escape. Only an odd backslash run
+			// introduces a Unicode escape. A trailing
+			// backslash still needs the original truncated-input check.
+			if j < 64 && len(body)-i > 256 && body[len(body)-1] != '\\' {
+				u := bytes.IndexByte(body[i:], 'u')
+				if u < 0 {
+					return false
+				}
+				u += i
+				start := u
+				for start > i && body[start-1] == '\\' {
+					start--
+				}
+				i = u - (u-start)%2
+			}
 			continue
 		}
 		if next+5 > len(body) {

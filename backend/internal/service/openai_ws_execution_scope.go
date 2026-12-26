@@ -115,17 +115,61 @@ func openAIWSExecutionSubagent(c *gin.Context, body []byte) string {
 // 按子智能体值成道，它们与用户 turn 同键时同样会互相切断在飞轮次。
 func resolveOpenAIWSExecutionLane(c *gin.Context, body []byte) string {
 	metadata := openAIWSExecutionTurnMetadata(c, body)
+	return openAIExecutionLane(metadata, func() string { return openAIWSExecutionSubagent(c, body) })
+}
+
+func openAIExecutionLane(metadata codexTurnMetadata, subagent func() string) string {
 	switch metadata.RequestKind {
 	case "", openAIWSRequestKindTurn, openAIWSRequestKindPrewarm, openAIWSRequestKindCompaction:
 	default:
 		return "kind=" + metadata.RequestKind
 	}
 	if metadata.ThreadID == "" {
-		if subagent := openAIWSExecutionSubagent(c, body); subagent != "" {
-			return "subagent=" + subagent
+		if name := subagent(); name != "" {
+			return "subagent=" + name
 		}
 	}
 	return ""
+}
+
+// A thread survives compaction and prewarm -> turn transitions. Borrow the
+// metadata from the existing root scan instead of rescanning long histories.
+func responsesThreadCacheKey(c *gin.Context, apiKeyID int64, clientMetadata gjson.Result) string {
+	if apiKeyID <= 0 || c == nil || c.Request == nil || c.Request.URL == nil {
+		return ""
+	}
+	path := strings.TrimRight(c.Request.URL.Path, "/")
+	if !strings.HasSuffix(path, "/responses") && !strings.HasSuffix(path, "/responses/compact") {
+		return ""
+	}
+	thread := resolveOpenAIWSClientThreadID(c, nil)
+	if thread == "" && !clientMetadata.IsObject() {
+		return ""
+	}
+	meta, headerMetadata := parseCodexTurnMetadata(c.GetHeader(openAIWSTurnMetadataHeader))
+	if !headerMetadata || thread == "" {
+		bodyMeta, _ := parseCodexTurnMetadata(clientMetadata.Get(openAIWSTurnMetadataHeader).Str)
+		if !headerMetadata {
+			meta = bodyMeta
+		}
+		if thread == "" {
+			thread = strings.TrimSpace(clientMetadata.Get("thread_id").Str)
+			if thread == "" {
+				thread = bodyMeta.ThreadID
+			}
+		}
+	}
+	thread = sanitizeSessionID(thread)
+	if thread == "" {
+		return ""
+	}
+	lane := openAIExecutionLane(meta, func() string {
+		if subagent := openAIWSExecutionSubagent(c, nil); subagent != "" {
+			return subagent
+		}
+		return strings.ToLower(strings.TrimSpace(clientMetadata.Get(openAISubagentHeader).Str))
+	})
+	return deriveStableUUIDv4(fmt.Sprintf("sub2api:responses-thread:v1:%d:%q:%q", apiKeyID, thread, lane))
 }
 
 func openAIWSExecutionScopeSeed(apiKeyID int64, identity, value, lane string) string {
